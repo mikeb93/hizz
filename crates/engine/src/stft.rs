@@ -5,6 +5,39 @@ use std::sync::Arc;
 use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 
+/// Smallest and largest supported FFT size.
+pub const FFT_SIZES: std::ops::RangeInclusive<usize> = 512..=32768;
+
+/// Window function that is applied to every frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Window {
+    #[default]
+    Hann,
+    Hamming,
+    /// Four terms, side lobes below -92 dB.
+    BlackmanHarris,
+}
+
+impl Window {
+    pub const ALL: [Self; 3] = [Self::Hann, Self::Hamming, Self::BlackmanHarris];
+
+    fn coefficients(self, size: usize) -> Vec<f64> {
+        let terms: &[f64] = match self {
+            Self::Hann => &[0.5, 0.5],
+            Self::Hamming => &[0.54, 0.46],
+            Self::BlackmanHarris => &[0.358_75, 0.488_29, 0.141_28, 0.011_68],
+        };
+        let value = |i: usize| {
+            let phase = std::f64::consts::TAU * i as f64 / size as f64;
+            terms.iter().enumerate().fold(0.0, |sum, (k, term)| {
+                let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+                sum + sign * term * (k as f64 * phase).cos()
+            })
+        };
+        (0..size).map(value).collect()
+    }
+}
+
 /// Computes power spectra of overlapping frames for one channel.
 ///
 /// Powers are normalised so that a full-scale sine has the power 1.0 (0 dBFS).
@@ -23,22 +56,21 @@ pub struct Stft {
 }
 
 impl Stft {
-    /// Creates a transform with a Hann window.
+    /// Creates a transform with one frame every `hop` samples.
     ///
     /// # Panics
-    /// If `size` is not a power of two of at least 4.
+    /// If `size` is not a power of two of at least 4 or `hop` is not in `1..=size`.
     #[must_use]
-    pub fn new(size: usize) -> Self {
+    pub fn new(size: usize, window: Window, hop: usize) -> Self {
         assert!(size >= 4 && size.is_power_of_two(), "invalid FFT size");
+        assert!((1..=size).contains(&hop), "invalid hop");
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(size);
-        let window: Vec<f64> = (0..size)
-            .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / size as f64).cos())
-            .collect();
+        let window = window.coefficients(size);
         // A sine of amplitude 1 yields a peak of sum(window) / 2.
         let scale = 2.0 / window.iter().sum::<f64>();
         Self {
             window: window.iter().map(|w| (w * scale) as f32).collect(),
-            hop: size / 4,
+            hop,
             pending: Vec::with_capacity(size * 2),
             input: fft.make_input_vec(),
             spectrum: fft.make_output_vec(),
@@ -47,11 +79,6 @@ impl Stft {
             next: 0,
             fft,
         }
-    }
-
-    #[must_use]
-    pub fn hop(&self) -> usize {
-        self.hop
     }
 
     #[must_use]
@@ -121,7 +148,11 @@ mod tests {
     use crate::level::power_to_dbfs;
 
     fn spectra(size: usize, samples: &[f32], block: usize) -> Vec<Vec<f32>> {
-        let mut stft = Stft::new(size);
+        spectra_with(Window::Hann, size, samples, block)
+    }
+
+    fn spectra_with(window: Window, size: usize, samples: &[f32], block: usize) -> Vec<Vec<f32>> {
+        let mut stft = Stft::new(size, window, size / 4);
         let mut result = Vec::new();
         for chunk in samples.chunks(block) {
             stft.push(chunk, |power| result.push(power.to_vec()));
@@ -139,14 +170,20 @@ mod tests {
     }
 
     #[test]
-    fn sine_level_is_exact_for_all_sizes() {
-        for size in (9..=15).map(|exponent| 1_usize << exponent) {
+    fn sine_level_is_exact_for_all_sizes_and_windows() {
+        for (size, window) in (9..=15)
+            .map(|exponent| 1_usize << exponent)
+            .flat_map(|size| Window::ALL.map(|window| (size, window)))
+        {
             let bin = size / 16;
             for (amplitude, expected) in [(1.0, 0.0), (0.1, -20.0), (0.001, -60.0)] {
                 let samples = sine(bin as f64 / size as f64, amplitude, size * 2);
-                for power in spectra(size, &samples, 1000) {
+                for power in spectra_with(window, size, &samples, 1000) {
                     let level = power_to_dbfs(power[bin]);
-                    assert!((level - expected).abs() < 0.1, "{size}: {level} dBFS");
+                    assert!(
+                        (level - expected).abs() < 0.1,
+                        "{size} {window:?}: {level} dBFS"
+                    );
                     let peak = (0..power.len()).max_by(|a, b| power[*a].total_cmp(&power[*b]));
                     assert_eq!(peak, Some(bin));
                 }
@@ -180,6 +217,21 @@ mod tests {
                 .iter()
                 .all(|power| power_to_dbfs(*power) < -90.0)
         );
+    }
+
+    #[test]
+    fn windows_have_their_known_scalloping_loss() {
+        // Worst case: the tone lies exactly between two bins.
+        let samples = sine(100.5 / 1024.0, 1.0, 1024);
+        for (window, loss) in [
+            (Window::Hann, -1.42),
+            (Window::Hamming, -1.75),
+            (Window::BlackmanHarris, -0.83),
+        ] {
+            let power = &spectra_with(window, 1024, &samples, 1024)[0];
+            let level = power_to_dbfs(power[100]);
+            assert!((level - loss).abs() < 0.05, "{window:?}: {level}");
+        }
     }
 
     #[test]

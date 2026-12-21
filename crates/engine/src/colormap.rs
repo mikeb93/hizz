@@ -3,11 +3,22 @@
 //! The Inferno table comes from matplotlib, where it was released under CC0
 //! by Nathaniel J. Smith, Stefan van der Walt and Eric Firing.
 
-/// Returns the colour for a position between 0.0 (quiet) and 1.0 (loud).
+/// Colours of an image as RGBA. Pixels refer to them by number.
+pub type Palette = [[u8; 4]; 256];
+
+/// Number of the transparent colour, for parts that have not been analysed yet.
+pub const TRANSPARENT: u8 = 0;
+
+/// Colours from quiet (1) to loud (255).
 #[must_use]
-pub fn inferno(position: f32) -> [u8; 3] {
-    // The cast maps NaN to 0 and saturates at both ends.
-    INFERNO[(position.clamp(0.0, 1.0) * 255.0).round() as usize]
+pub fn inferno() -> Palette {
+    let mut palette = [[0; 4]; 256];
+    for (index, colour) in palette.iter_mut().enumerate().skip(1) {
+        // 255 levels spread over the 256 entries of the table.
+        let [red, green, blue] = INFERNO[((index - 1) * 255 + 127) / 254];
+        *colour = [red, green, blue, u8::MAX];
+    }
+    palette
 }
 
 #[rustfmt::skip]
@@ -62,11 +73,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covers_the_whole_range() {
-        assert_eq!(inferno(0.0), INFERNO[0]);
-        assert_eq!(inferno(1.0), INFERNO[255]);
-        assert_eq!(inferno(-3.0), INFERNO[0]);
-        assert_eq!(inferno(f32::INFINITY), INFERNO[255]);
-        assert_eq!(inferno(f32::NAN), INFERNO[0]);
+    fn covers_the_whole_table() {
+        let palette = inferno();
+        assert_eq!(palette[usize::from(TRANSPARENT)], [0; 4]);
+        assert_eq!(palette[1][..3], INFERNO[0]);
+        assert_eq!(palette[255][..3], INFERNO[255]);
+        assert!(palette[1..].iter().all(|colour| colour[3] == 255));
     }
 }

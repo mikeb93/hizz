@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod colormap;
 pub mod decode;
+mod identify;
 pub mod level;
 pub mod render;
 pub mod spectrogram;
