@@ -4,9 +4,9 @@ use std::sync::{Mutex, PoisonError};
 
 use arboard::{Clipboard, ImageData};
 use engine::render::{ChannelChoice, View};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
-use tauri::{State, Theme, WebviewWindow};
+use tauri::{AppHandle, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::session::{Event, Session};
@@ -37,9 +37,26 @@ pub fn choose_file(window: WebviewWindow, session: State<'_, Session>) {
         });
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Start {
+    settings: Settings,
+    /// Language of the system, e.g. `de-AT`.
+    system_language: Option<String>,
+}
+
+/// What the UI needs before it can show anything.
 #[tauri::command]
-pub fn load_settings(store: State<'_, Store>) -> Settings {
-    store.get()
+pub fn start(store: State<'_, Store>) -> Start {
+    Start {
+        settings: store.get(),
+        system_language: sys_locale::get_locale(),
+    }
+}
+
+#[tauri::command]
+pub fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 /// Applies and stores the settings. A new FFT size or window starts a new analysis.
@@ -137,6 +154,13 @@ pub fn save_image(
     let InvokeBody::Raw(png) = request.body() else {
         return Err("no image");
     };
+    // Nobody can answer the dialog in an automatic test.
+    #[cfg(feature = "self-test")]
+    if let Some(path) = std::env::var_os("SELF_TEST_IMAGE") {
+        return std::fs::write(path, png)
+            .map(|()| true)
+            .map_err(|_| "not writable");
+    }
     let name = session.file_stem().unwrap_or_default();
     let target = window
         .dialog()
@@ -187,10 +211,10 @@ pub fn copy_image(
         .ok_or("clipboard not available")
 }
 
-/// Prints the measurements of the UI and quits. Only part of benchmark builds.
-#[cfg(feature = "bench")]
+/// Prints the results of a test that the UI has run and quits.
+#[cfg(feature = "self-test")]
 #[tauri::command]
-pub fn finish_benchmark(app: tauri::AppHandle, report: String) {
+pub fn finish_test(app: AppHandle, report: String, success: bool) {
     println!("{report}");
-    app.exit(0);
+    app.exit(i32::from(!success));
 }

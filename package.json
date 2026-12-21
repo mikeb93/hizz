@@ -13,7 +13,9 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && eslint . --max-warnings 0",
     "test": "vitest run",
     "testdata": "node testdata/generate.mjs",
-    "build:benchmark": "tauri build --no-bundle --features bench --config src-tauri/tauri.bench.conf.json",
+    "build:benchmark": "tauri build --no-bundle --features self-test --config src-tauri/tauri.bench.conf.json",
+    "build:e2e": "tauri build --debug --no-bundle --features self-test --config src-tauri/tauri.e2e.conf.json",
+    "test:e2e": "sh scripts/end-to-end.sh",
     "build:sandboxed": "sh scripts/build-sandboxed.sh"
   },
   "devDependencies": {

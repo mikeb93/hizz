@@ -3,5 +3,8 @@
   "identifier": "default",
   "description": "Permissions of the main window. Add only what the UI really uses.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
 }

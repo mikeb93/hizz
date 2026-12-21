@@ -16,9 +16,10 @@ engine = { version = "0.1.0", path = "../crates/engine" }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.151"
+sys-locale = "0.3.2"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9.0"
 
 [features]
-# Lets the UI measure itself and report the result, see .github/workflows/ci.yml
-bench = []
+# Lets the UI test or measure itself and report the result, see .github/workflows/ci.yml
+self-test = []

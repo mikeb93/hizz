@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ffmpeg file libayatana-appindicator3-dev \
-            librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev
+            librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev xvfb
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -43,6 +43,9 @@ jobs:
         env:
           REQUIRE_TESTDATA: 1
       - run: npm run tauri build -- --debug --no-bundle
+      - run: npm run build:e2e
+      - name: Open, zoom and export in the real app
+        run: timeout 180 xvfb-run -a npm run test:e2e
 
   # Measures how fast WebKitGTK receives and draws images, without a graphics card.
   linux-performance:
@@ -134,3 +137,7 @@ jobs:
         env:
           REQUIRE_TESTDATA: 1
       - run: npm run tauri build -- --debug --no-bundle
+      - run: npm run build:e2e
+      - name: Open, zoom and export in the real app
+        run: npm run test:e2e
+        timeout-minutes: 5

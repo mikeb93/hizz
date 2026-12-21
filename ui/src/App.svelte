@@ -1,93 +1,137 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatTime, frequencyTicks, timeTicks } from './lib/axes';
   import {
     chooseFile,
     connect,
+    copyImage,
     DEFAULT_SETTINGS,
-    FFT_SIZES,
+    quit,
+    saveImage,
     saveSettings,
+    start,
     type BackendEvent,
     type Failure,
-    type FailureReason,
     type OpenedFile,
-    type WindowName,
+    type Settings,
   } from './lib/backend';
-  import ChannelView from './lib/ChannelView.svelte';
-  import { panBy, zoomBy, type TimeRange } from './lib/zoom';
+  import DisplayPanel from './lib/DisplayPanel.svelte';
+  import ExportPanel from './lib/ExportPanel.svelte';
+  import { drawImage, FIXED_SIZES, toPixels, toPng, type ImageContent } from './lib/image';
+  import LevelScale from './lib/LevelScale.svelte';
+  import Overview from './lib/Overview.svelte';
+  import Plot from './lib/Plot.svelte';
+  import {
+    channelText,
+    detailsText,
+    frequencyText,
+    levelText,
+    localise,
+    pickLanguage,
+    secondsText,
+    textsFor,
+    timeText,
+    WINDOW_NAMES,
+  } from './lib/texts';
+  import type { PlotView, Reading } from './lib/view';
+  import { fullFrequency as completeAxis, type Range } from './lib/zoom';
 
   const appName = __APP_NAME__;
-  const level: [number, number] = [-110, 0];
-  const messages: Record<FailureReason, string> = {
-    notFound: 'The file no longer exists.',
-    permissionDenied: 'The file cannot be read because permission is missing.',
-    unsupported: 'This format is not supported.',
-    protected: 'The file is copy-protected and cannot be shown.',
-    noAudioTrack: 'The file does not contain an audio track.',
-    damaged: 'The file is damaged and contains no readable audio.',
-    io: 'The file could not be read.',
-    internal: 'The analysis stopped unexpectedly.',
-  };
-  const formats = 'Supported: WAV, AIFF, FLAC, ALAC, MP3, AAC-LC, Vorbis and Opus.';
-  const windows: Record<WindowName, string> = {
-    hann: 'Hann',
-    hamming: 'Hamming',
-    blackmanHarris: 'Blackman-Harris',
-  };
+  const isMac = navigator.userAgent.includes('Mac');
 
-  let file = $state<OpenedFile | null>(null);
-  let failure = $state<Failure | null>(null);
+  /** Nothing is shown until the settings are known, so the theme does not flicker. */
+  let started = $state(false);
+  let settings = $state.raw<Settings>(DEFAULT_SETTINGS);
+  let systemLanguage = $state<string | null>(null);
+  let systemIsDark = $state(false);
+  let panel = $state<'display' | 'export' | null>(null);
+
+  let file = $state.raw<OpenedFile | null>(null);
+  let failure = $state.raw<Failure | null>(null);
   let analysed = $state(0);
   let finished = $state(false);
   let skippedPackets = $state(0);
   let bitsPerSecond = $state(0);
   let revision = $state(0);
-  let fftSize = $state(4096);
-  let windowName = $state<WindowName>('hann');
-  let channelChoice = $state<'all' | 'average' | number>('all');
-  /** Visible part of the file, or `null` for all of it. */
-  let zoom = $state.raw<TimeRange | null>(null);
-  /** Last pointer position while the view is being moved. */
-  let dragX: number | null = null;
   let dragging = $state(false);
-  let plotWidth = $state(0);
-  let plotHeight = $state(0);
 
+  /** A single channel, or `null` for what the settings say. */
+  let singleChannel = $state<number | null>(null);
+  /** Visible part of the file, or `null` for all of it. */
+  let timeZoom = $state.raw<Range | null>(null);
+  let frequencyZoom = $state.raw<Range | null>(null);
+  let cursor = $state.raw<Reading | null>(null);
+  let points = $state.raw<Reading[]>([]);
+  /** Read out by screen readers. */
+  let announcement = $state('');
+
+  let sizeChoice = $state(0);
+  let exporting = $state(false);
+  let exportMessage = $state.raw<{ text: string; failed: boolean } | null>(null);
+  let windowWidth = $state(0);
+  let windowHeight = $state(0);
+  let plotWidth = $state(0);
+
+  const language = $derived(pickLanguage(settings.language, systemLanguage));
+  const texts = $derived(textsFor(language));
+  const theme = $derived(
+    settings.theme === 'system' ? (systemIsDark ? 'dark' : 'light') : settings.theme,
+  );
   const duration = $derived(finished ? analysed : Math.max(file?.expectedSeconds ?? 0, analysed));
-  const maxFrequency = $derived((file?.sampleRate ?? 0) / 2);
-  const frequency = $derived<[number, number]>([0, maxFrequency]);
-  const time = $derived<TimeRange>(zoom ?? [0, duration]);
-  const details = $derived(
-    file
-      ? [
-          [...new Set([file.container, file.codec])].join(' '),
-          `${file.sampleRate / 1000} kHz`,
-          file.bitsPerSample ? `${file.bitsPerSample} bit` : '',
-          bitsPerSecond > 0 ? `${Math.round(bitsPerSecond / 1000)} kbit/s` : '',
-          file.channels === 1 ? 'mono' : file.channels === 2 ? 'stereo' : `${file.channels} channels`,
-          duration > 0 ? formatTime(duration) : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '',
-  );
-  const status = $derived.by(() => {
-    if (!file) return '';
-    if (!finished) {
-      return duration > 0 ? `Analysing, ${Math.floor((analysed / duration) * 100)} %` : 'Analysing';
-    }
-    return skippedPackets > 0 ? 'Done. Damaged parts are missing or shown as silence.' : 'Done';
+  const axis = $derived(completeAxis(file?.sampleRate ?? 0, settings.scale));
+  const frequency = $derived.by<Range>(() => {
+    if (!frequencyZoom) return axis;
+    // The logarithmic axis starts higher than the linear one.
+    const low = Math.max(frequencyZoom[0], axis[0]);
+    return low < frequencyZoom[1] ? [low, frequencyZoom[1]] : axis;
   });
-  const horizontal = $derived(timeTicks(time, plotWidth / 90));
-  const allChannels = $derived(Array.from({ length: file?.channels ?? 0 }, (_, index) => index));
+  const view = $derived<PlotView>({
+    time: timeZoom ?? [0, duration],
+    frequency,
+    scale: settings.scale,
+    level: settings.level,
+    colormap: settings.colormap,
+  });
+  const channelChoice = $derived(singleChannel ?? settings.channel);
   const channels = $derived.by<(number | null)[]>(() => {
-    if (channelChoice === 'all') return allChannels;
-    return [channelChoice === 'average' ? null : channelChoice];
+    if (singleChannel !== null) return [singleChannel];
+    const count = file?.channels ?? 0;
+    if (settings.channel === 'average' && count > 1) return [null];
+    return Array.from({ length: count }, (_, index) => index);
   });
-  const vertical = $derived(
-    frequencyTicks(frequency, 'linear', plotHeight / Math.max(1, channels.length) / 40),
-  );
-  const levels = [0, -20, -40, -60, -80, -100];
+  const details = $derived(file ? detailsText(file, bitsPerSecond, duration, texts) : '');
+  const progress = $derived(duration > 0 ? Math.floor((analysed / duration) * 100) : null);
+  const secondsPerPixel = $derived((view.time[1] - view.time[0]) / Math.max(1, plotWidth));
+  const hertzPerPixel = $derived((frequency[1] - frequency[0]) / 500);
+  const windowSize = $derived({
+    width: Math.round(windowWidth * devicePixelRatio),
+    height: Math.round(windowHeight * devicePixelRatio),
+    scale: devicePixelRatio,
+  });
+
+  $effect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.lang = language;
+  });
+
+  function describe({ time, frequency, level }: Reading): string[] {
+    return [
+      timeText(time, secondsPerPixel, texts),
+      frequencyText(frequency, hertzPerPixel, texts),
+      levelText(level, texts),
+    ];
+  }
+
+  const difference = $derived.by(() => {
+    const [a, b] = points;
+    if (!a || !b) return null;
+    const level = a.level === null || b.level === null ? null : b.level - a.level;
+    return [
+      secondsText(b.time - a.time, secondsPerPixel, texts),
+      frequencyText(b.frequency - a.frequency, hertzPerPixel, texts),
+      level === null ? '–' : `${localise(level.toFixed(1), texts)} dB`,
+    ];
+  });
+  const pointName = (index: number) => texts.point(index === 0 ? 'A' : 'B');
 
   function handle(event: BackendEvent) {
     switch (event.type) {
@@ -96,15 +140,20 @@
         break;
       case 'opened':
         if (event.file !== file?.file) {
-          zoom = null;
-          channelChoice = 'all';
+          showAll();
+          singleChannel = null;
+          cursor = null;
+          points = [];
         }
+        // The empty window stays calm, the options appear with the first file.
+        if (!file && panel === null && settings.sidebar) panel = 'display';
         file = event;
         failure = null;
         analysed = 0;
         finished = false;
         skippedPackets = 0;
         bitsPerSecond = 0;
+        exportMessage = null;
         break;
       case 'progress':
         if (event.id !== file?.id) break;
@@ -122,6 +171,7 @@
         revision += 1;
         finished = true;
         if (import.meta.env.MODE === 'benchmark') void runBenchmark(file);
+        if (import.meta.env.MODE === 'e2e') void runEndToEnd();
         break;
       case 'failed':
         file = null;
@@ -135,186 +185,389 @@
     await benchmark({ id, channel: 0, time: [0, duration], frequency: [0, sampleRate / 2] });
   }
 
-  function show(range: TimeRange) {
-    zoom = range[1] - range[0] >= duration ? null : range;
+  async function runEndToEnd() {
+    const { endToEnd } = await import('./lib/end-to-end');
+    await endToEnd();
   }
 
-  function onwheel(event: WheelEvent) {
-    event.preventDefault();
-    // Some mice report lines instead of pixels.
-    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : 1;
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-      show(panBy(time, (event.deltaX * unit) / plotWidth, duration));
-    } else {
-      const { left } = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const factor = Math.exp(event.deltaY * unit * 0.004);
-      show(zoomBy(time, factor, (event.clientX - left) / plotWidth, duration));
+  function change(part: Partial<Settings>, store = true) {
+    settings = { ...settings, ...part };
+    if (store) persist();
+  }
+
+  function persist() {
+    saveSettings(settings).catch((error: unknown) => console.error(error));
+  }
+
+  function chooseChannel(choice: 'all' | 'average' | number) {
+    singleChannel = typeof choice === 'number' ? choice : null;
+    if (typeof choice !== 'number') change({ channel: choice });
+  }
+
+  function togglePanel(name: 'display' | 'export') {
+    panel = panel === name ? null : name;
+    exportMessage = null;
+    // Export is only needed for a moment, so it does not count as the user's preference.
+    if (name === 'display') change({ sidebar: panel === 'display' });
+  }
+
+  function showTime(range: Range) {
+    timeZoom = range[1] - range[0] >= duration ? null : range;
+  }
+
+  function showFrequency(range: Range) {
+    const isComplete = range[1] - range[0] >= (axis[1] - axis[0]) * 0.9999;
+    frequencyZoom = isComplete ? null : range;
+  }
+
+  function showAll() {
+    timeZoom = null;
+    frequencyZoom = null;
+  }
+
+  function moveCursor(reading: Reading | null, byKey: boolean) {
+    cursor = reading;
+    if (reading && byKey) announcement = describe(reading).join(', ');
+  }
+
+  /** A third point starts a new measurement. */
+  function pin(reading: Reading) {
+    points = points.length >= 2 ? [reading] : [...points, reading];
+    announcement = `${pointName(points.length - 1)}: ${describe(reading).join(', ')}`;
+  }
+
+  async function createImage(): Promise<HTMLCanvasElement> {
+    if (!file) throw new Error('no file');
+    const { id, name, channels: count } = file;
+    const style = getComputedStyle(document.documentElement);
+    const colour = (variable: string) => style.getPropertyValue(variable).trim();
+    const readings = points.map((point, index) => `${pointName(index)}: ${describe(point).join('  ')}`);
+    if (difference) readings.push(`${texts.difference}: ${difference.join('  ')}`);
+    const analysis = `FFT ${settings.fftSize} · ${WINDOW_NAMES[settings.window]}`;
+    const content: ImageContent = {
+      id,
+      title: name,
+      details: `${details} · ${analysis}`,
+      channels: channels.map((channel) => ({
+        channel,
+        name: count > 1 ? channelText(channel, count, texts) : '',
+      })),
+      view,
+      points,
+      readings,
+      colours: {
+        background: colour('--background'),
+        text: colour('--text'),
+        muted: colour('--text-muted'),
+        marker: colour('--marker'),
+      },
+      texts,
+    };
+    return drawImage(content, [windowSize, ...FIXED_SIZES][sizeChoice] ?? windowSize);
+  }
+
+  async function exportWith(
+    work: (canvas: HTMLCanvasElement) => Promise<string | null>,
+    failed: () => string,
+  ) {
+    if (!file || !finished || exporting) return;
+    exporting = true;
+    exportMessage = null;
+    try {
+      const text = await work(await createImage());
+      if (text) exportMessage = { text, failed: false };
+    } catch (error) {
+      console.error('export failed', error);
+      exportMessage = { text: failed(), failed: true };
     }
+    exporting = false;
   }
 
-  function onpointerdown(event: PointerEvent) {
-    if (event.button !== 0 || !zoom) return;
-    dragX = event.clientX;
-    // Keeps the movement coming when the pointer leaves the plot.
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  const save = () =>
+    exportWith(
+      async (canvas) => ((await saveImage(await toPng(canvas))) ? texts.saved : null),
+      () => texts.saveFailed,
+    );
+
+  const copy = () =>
+    exportWith(
+      async (canvas) => {
+        await copyImage(toPixels(canvas), canvas.width);
+        return texts.copied;
+      },
+      () => texts.copyFailed,
+    );
+
+  function onkeydown(event: KeyboardEvent) {
+    if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'o') void chooseFile();
+    else if (key === 'e' && file) togglePanel('export');
+    else if (key === ',') togglePanel('display');
+    // On macOS the system menu takes care of it.
+    else if (key === 'q' && !isMac) void quit();
+    else return;
+    event.preventDefault();
   }
 
-  function onpointermove(event: PointerEvent) {
-    if (dragX === null || !zoom) return;
-    show(panBy(time, (dragX - event.clientX) / plotWidth, duration));
-    dragX = event.clientX;
-  }
-
-  function endDrag() {
-    dragX = null;
-  }
-
-  function applySettings() {
-    void saveSettings({ ...DEFAULT_SETTINGS, fftSize, window: windowName });
+  /** The usual shortcut and the menu item both lead here. */
+  function oncopy(event: ClipboardEvent) {
+    if (!file || !finished || getSelection()?.toString()) return;
+    event.preventDefault();
+    // The panel tells how it went.
+    panel = 'export';
+    void copy();
   }
 
   onMount(() => {
-    void connect(handle);
+    const dark = matchMedia('(prefers-color-scheme: dark)');
+    const update = () => (systemIsDark = dark.matches);
+    update();
+    dark.addEventListener('change', update);
+    void (async () => {
+      try {
+        ({ settings, systemLanguage } = await start());
+      } catch (error) {
+        console.error('settings not available', error);
+      }
+      started = true;
+      await connect(handle);
+    })();
+    return () => dark.removeEventListener('change', update);
   });
 </script>
 
-<div class={["app", { dragging }]}>
-  <header>
-    <div class="title">
-      <h1>{file?.name ?? appName}</h1>
-      {#if details}<p>{details}</p>{/if}
-    </div>
-    {#if file}
-      <label>
-        FFT size
-        <select bind:value={fftSize} onchange={applySettings}>
-          {#each FFT_SIZES as size (size)}<option value={size}>{size}</option>{/each}
-        </select>
-      </label>
-      <label>
-        Window
-        <select bind:value={windowName} onchange={applySettings}>
-          {#each Object.entries(windows) as [value, label] (value)}
-            <option {value}>{label}</option>
-          {/each}
-        </select>
-      </label>
-      {#if file.channels > 1}
-        <label>
-          Channel
-          <select bind:value={channelChoice}>
-            <option value="all">All</option>
-            <option value="average">Average</option>
-            {#each allChannels as channel (channel)}
-              <option value={channel}>{channel + 1}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-    {/if}
-    <button type="button" onclick={() => chooseFile()}>Open…</button>
-  </header>
+<svelte:window
+  bind:innerWidth={windowWidth}
+  bind:innerHeight={windowHeight}
+  {onkeydown}
+/>
+<svelte:document {oncopy} />
 
-  {#if file}
-    <main>
-      <div class="frequencies" aria-hidden="true">
-        {#each channels as channel (channel)}
-          <div class="axis">
-            {#each vertical as tick (tick.value)}
-              <span style:bottom="{tick.position * 100}%">{tick.label}</span>
-            {/each}
-          </div>
-        {/each}
+{#if started}
+  <div class={['app', { dragging }]}>
+    <header class={{ mac: isMac }} data-tauri-drag-region>
+      <div class="title" data-tauri-drag-region>
+        <h1 data-tauri-drag-region title={file?.name}>{file?.name ?? appName}</h1>
+        {#if details}<p data-tauri-drag-region>{details}</p>{/if}
       </div>
-      <!-- Keys and buttons for zooming follow together with the final controls. -->
-      <div
-        class="plot"
-        role="group"
-        bind:clientWidth={plotWidth}
-        bind:clientHeight={plotHeight}
-        {onwheel}
-        {onpointerdown}
-        {onpointermove}
-        onpointerup={endDrag}
-        onpointercancel={endDrag}
-        ondblclick={() => (zoom = null)}
+      <button
+        type="button"
+        aria-expanded={panel === 'display'}
+        aria-controls="panel"
+        onclick={() => togglePanel('display')}
       >
-        {#each channels as channel (channel)}
-          <div class="channel">
-            <ChannelView
-              id={file.id}
-              {channel}
-              {time}
-              {frequency}
-              scale="linear"
-              colormap="inferno"
-              {level}
-              {revision}
-              label="Spectrogram of {file.name}, {channel === null
-                ? 'average of all channels'
-                : `channel ${channel + 1}`}"
+        <svg width="18" height="15" viewBox="0 0 18 15" aria-hidden="true">
+          <path d="M1 4h7M13 4h4M1 11h3M9 11h8" />
+          <circle cx="10.5" cy="4" r="2.2" />
+          <circle cx="6.5" cy="11" r="2.2" />
+        </svg>
+        {texts.display}
+      </button>
+      {#if file}
+        <button
+          type="button"
+          aria-expanded={panel === 'export'}
+          aria-controls="panel"
+          onclick={() => togglePanel('export')}
+        >
+          {texts.export}
+        </button>
+      {/if}
+      <button type="button" class="primary" onclick={() => chooseFile()}>{texts.open}</button>
+    </header>
+
+    <div class="middle">
+      {#if file}
+        <main class={{ zoomed: timeZoom || frequencyZoom }}>
+          {#if timeZoom || frequencyZoom}
+            <div class="overview">
+              <Overview
+                id={file.id}
+                {view}
+                {duration}
+                maxFrequency={file.sampleRate / 2}
+                {revision}
+                label={texts.overview}
+                onmove={showTime}
+              />
+            </div>
+            <button type="button" class="show-all" onclick={showAll}>{texts.showAll}</button>
+          {/if}
+          <Plot
+            {file}
+            {channels}
+            {view}
+            {duration}
+            fullFrequency={axis}
+            {revision}
+            {points}
+            {cursor}
+            {texts}
+            ontime={showTime}
+            onfrequency={showFrequency}
+            onshowall={showAll}
+            oncursor={moveCursor}
+            onpin={pin}
+            onclear={() => (points = [])}
+          />
+          <div class="measure" bind:clientWidth={plotWidth}></div>
+          <div class="level">
+            <LevelScale
+              level={settings.level}
+              colormap={settings.colormap}
+              {texts}
+              onchange={(level) => change({ level }, false)}
+              onfinish={persist}
             />
           </div>
-        {/each}
-      </div>
-      <div class="scale" aria-hidden="true">
-        <div class="gradient"></div>
-        <div class="axis">
-          {#each levels as value (value)}
-            <span style:bottom="{((value - level[0]) / (level[1] - level[0])) * 100}%">{value === 0 ? '0 dBFS' : value}</span>
-          {/each}
-        </div>
-      </div>
-      <div class="times" aria-hidden="true">
-        {#each horizontal as tick (tick.value)}
-          <span style:left="{tick.position * 100}%">{tick.label}</span>
-        {/each}
-      </div>
-    </main>
-    <footer>
-      <span role="status">{status}</span>
-      {#if file.ignoredFiles > 0}
-        <span>Only the first of {file.ignoredFiles + 1} files was opened.</span>
+        </main>
+      {:else}
+        <main class="empty">
+          <div class="drop">
+            {#if failure}
+              <div class="failure" role="alert">
+                <strong>{failure.name}</strong>
+                <p>
+                  {failure.reason === 'unsupported' && failure.format
+                    ? texts.unsupportedFormat(failure.format)
+                    : texts.failures[failure.reason]}
+                </p>
+                {#if failure.reason === 'unsupported'}
+                  <p>{texts.supported} {texts.formats}</p>
+                {/if}
+                <details>
+                  <summary>{texts.technicalDetails}</summary>
+                  <code>{failure.reason}: {failure.detail}</code>
+                </details>
+              </div>
+            {/if}
+            <p class="invitation">{texts.emptyTitle}</p>
+            <button type="button" class="primary" onclick={() => chooseFile()}>{texts.open}</button>
+            {#if !failure}<p class="formats">{texts.formats}</p>{/if}
+          </div>
+        </main>
       {/if}
-      {#if zoom}<button type="button" onclick={() => (zoom = null)}>Show all</button>{/if}
-    </footer>
-  {:else}
-    <main class="empty">
-      {#if failure}
-        <p role="alert">
-          <strong>{failure.name}</strong><br />
-          {#if failure.reason === 'unsupported'}
-            {failure.format
-              ? `This format is not supported: ${failure.format}.`
-              : messages.unsupported}<br />{formats}
+
+      {#if panel}
+        <aside id="panel" aria-label={panel === 'display' ? texts.display : texts.exportTitle}>
+          {#if panel === 'export' && file}
+            <ExportPanel
+              {texts}
+              ready={finished}
+              working={exporting}
+              message={exportMessage}
+              {windowSize}
+              choice={sizeChoice}
+              onchoice={(choice) => (sizeChoice = choice)}
+              onsave={save}
+              oncopy={copy}
+            />
           {:else}
-            {messages[failure.reason]}
+            <DisplayPanel
+              {settings}
+              channel={channelChoice}
+              channelCount={file?.channels ?? 0}
+              modifier={isMac ? '⌘' : 'Ctrl'}
+              {texts}
+              onchange={change}
+              onchannel={chooseChannel}
+            />
           {/if}
-        </p>
+        </aside>
       {/if}
-      <p>Drop an audio file here to see its spectrogram.</p>
-    </main>
-  {/if}
-</div>
+    </div>
+
+    {#if file}
+      <footer>
+        {#if cursor || points.length > 0}
+          <dl>
+            <div>
+              <dt>{texts.pointer}</dt>
+              <dd>
+                {#each cursor ? describe(cursor) : ['–'] as value, index (index)}
+                  <span>{value}</span>
+                {/each}
+              </dd>
+            </div>
+            {#each points as point, index (index)}
+              <div>
+                <dt>{pointName(index)}</dt>
+                <dd>
+                  {#each describe(point) as value, index (index)}<span>{value}</span>{/each}
+                </dd>
+              </div>
+            {/each}
+            {#if difference}
+              <div>
+                <dt>{texts.difference}</dt>
+                <dd>
+                  {#each difference as value, index (index)}<span>{value}</span>{/each}
+                </dd>
+              </div>
+            {/if}
+          </dl>
+          {#if points.length > 0}
+            <button type="button" aria-label={texts.removePoints} onclick={() => (points = [])}>
+              {texts.remove}
+            </button>
+          {/if}
+        {:else}
+          <p>{texts.hint}</p>
+        {/if}
+        <div class="state">
+          <div role="status">
+            {#if file.ignoredFiles > 0}<p>{texts.onlyFirst(file.ignoredFiles + 1)}</p>{/if}
+            {#if finished && skippedPackets > 0}<p>{texts.damagedParts}</p>{/if}
+          </div>
+          {#if !finished}
+            <label>
+              {texts.analysing}{progress === null ? '' : `, ${progress} %`}
+              <progress max="100" value={progress}></progress>
+            </label>
+          {/if}
+        </div>
+      </footer>
+    {/if}
+    <p class="announcement" aria-live="polite">{announcement}</p>
+  </div>
+{/if}
 
 <style>
   .app {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100vh;
-    box-sizing: border-box;
-    border: 2px solid transparent;
+    overflow: hidden;
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
-  .app.dragging {
-    border-color: var(--accent);
+  .app.dragging::after {
+    position: absolute;
+    z-index: 1;
+    border: 3px solid var(--accent);
+    content: '';
+    inset: 0;
+    pointer-events: none;
   }
 
   header {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 1rem;
-    padding: 0.6rem 1rem;
+    gap: 9px;
+    height: 58px;
+    box-sizing: border-box;
+    padding: 0 14px 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Space for the window buttons, which lie on top of the header. */
+  header.mac {
+    padding-left: 90px;
   }
 
   .title {
@@ -323,142 +576,244 @@
   }
 
   h1,
-  p {
-    margin: 0;
-  }
-
-  h1 {
+  header p {
     overflow: hidden;
-    font-size: 1rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  h1 {
+    font-size: 15px;
+    font-weight: 650;
+  }
+
   header p,
-  label,
   footer {
     color: var(--text-muted);
-    font-size: 0.8rem;
-    font-variant-numeric: tabular-nums;
   }
 
-  button {
-    padding: 0.4rem 0.9rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-    color: inherit;
-    font: inherit;
+  svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-width: 1.5;
   }
 
-  label {
-    white-space: nowrap;
-  }
-
-  footer {
+  .middle {
     display: flex;
-    align-items: center;
-    gap: 1rem;
-    min-height: 1.4rem;
-  }
-
-  footer button {
-    margin-left: auto;
-    padding: 0 0.6rem;
-  }
-
-  select:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    flex: 1;
+    min-height: 0;
   }
 
   main {
     display: grid;
     flex: 1;
-    grid-template: minmax(0, 1fr) 1.6rem / 4.2rem minmax(0, 1fr) 5rem;
-    min-height: 0;
-    padding: 0.4rem 0.6rem 0;
+    grid-template: 4px minmax(0, 1fr) 30px / 66px minmax(0, 1fr) 100px;
+    min-width: 0;
+    padding: 10px 0 0 4px;
     color: var(--text-muted);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+  }
+
+  main.zoomed {
+    grid-template-rows: 38px minmax(0, 1fr) 30px;
+  }
+
+  .overview {
+    grid-row: 1;
+    grid-column: 2;
+    padding-top: 2px;
+  }
+
+  .show-all {
+    grid-row: 1;
+    grid-column: 3;
+    height: 26px;
+    margin: 2px 8px 0 10px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
+  /* Empty, only tells how wide the plot is. */
+  .measure {
+    grid-row: 1;
+    grid-column: 2;
+    height: 0;
+  }
+
+  .level {
+    grid-row: 2;
+    grid-column: 3;
+    padding-left: 12px;
   }
 
   main.empty {
     display: flex;
+    padding: 20px;
+    font-size: 13px;
+  }
+
+  .drop {
+    display: flex;
+    flex: 1;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1rem;
-    font-size: 1rem;
+    gap: 14px;
+    border: 2px dashed var(--border);
+    border-radius: 14px;
     text-align: center;
   }
 
-  main.empty strong {
-    color: var(--text);
+  .dragging .drop {
+    border-color: var(--accent);
   }
 
-  .frequencies,
-  .plot {
+  .invitation {
+    color: var(--text);
+    font-size: 17px;
+  }
+
+  .failure {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    min-height: 0;
+    max-width: 520px;
+    margin-bottom: 14px;
+    color: var(--text);
+    overflow-wrap: anywhere;
   }
 
-  .axis,
-  .channel {
-    position: relative;
-    flex: 1;
-    min-height: 0;
+  .failure strong {
+    color: var(--error);
+    font-size: 15px;
   }
 
-  .axis span {
-    position: absolute;
-    right: 0.5rem;
-    transform: translateY(50%);
-    white-space: nowrap;
+  code {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
-  .scale {
+  aside {
     display: flex;
-    gap: 0.4rem;
-    padding-left: 0.6rem;
+    flex: none;
+    flex-direction: column;
+    gap: 18px;
+    width: 256px;
+    box-sizing: border-box;
+    padding: 14px 16px;
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
   }
 
-  .scale .axis span {
-    right: auto;
-    left: 0;
+  /* The rows in the panels look the same. */
+  aside :global(section) {
+    display: flex;
+    flex-direction: column;
   }
 
-  /* A few entries of the colour map in the engine, enough for a smooth scale. */
-  .gradient {
-    width: 0.7rem;
-    background: linear-gradient(
-      to top,
-      rgb(0 0 4),
-      rgb(40 11 84),
-      rgb(101 21 110),
-      rgb(159 42 99),
-      rgb(212 72 66),
-      rgb(245 125 21),
-      rgb(250 193 39),
-      rgb(252 255 164)
-    );
+  aside :global(label),
+  aside :global(.row) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 36px;
   }
 
-  .times {
-    position: relative;
-    grid-column: 2;
+  aside :global(fieldset) {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
-  .times span {
-    position: absolute;
-    top: 0.3rem;
-    transform: translateX(-50%);
+  aside :global(legend) {
+    padding: 0;
+    line-height: 30px;
+  }
+
+  aside :global(dl) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 10px;
+    margin-top: 8px;
+  }
+
+  aside :global(dd) {
+    font-weight: 600;
+    text-align: right;
   }
 
   footer {
-    padding: 0.4rem 1rem 0.6rem;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 16px;
+    min-height: 56px;
+    box-sizing: border-box;
+    padding: 8px 16px;
+    border-top: 1px solid var(--line);
+  }
+
+  footer dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 0;
+  }
+
+  footer dl div {
+    padding-right: 14px;
+    margin-right: 14px;
+    border-right: 1px solid var(--line);
+  }
+
+  footer dl div:last-child {
+    margin-right: 0;
+    border-right: 0;
+  }
+
+  dt {
+    font-size: 12px;
+  }
+
+  footer dd {
+    display: flex;
+    gap: 12px;
+    color: var(--text);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Wide enough for most values, so the next block does not move all the time. */
+  footer dd span:nth-child(-n + 2) {
+    min-width: 58px;
+  }
+
+  footer dd span:nth-child(3) {
+    min-width: 78px;
+  }
+
+  .state {
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .state label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  progress {
+    width: 120px;
+    accent-color: var(--accent);
+  }
+
+  .announcement {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 </style>

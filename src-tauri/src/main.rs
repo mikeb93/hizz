@@ -34,13 +34,14 @@ fn main() {
             commands::connect,
             commands::choose_file,
             commands::render_view,
-            commands::load_settings,
+            commands::start,
+            commands::quit,
             commands::save_settings,
             commands::probe_point,
             commands::save_image,
             commands::copy_image,
-            #[cfg(feature = "bench")]
-            commands::finish_benchmark,
+            #[cfg(feature = "self-test")]
+            commands::finish_test,
         ])
         .on_window_event(|window, event| {
             let session = window.state::<Session>();
@@ -66,19 +67,31 @@ fn main() {
                 .product_name
                 .clone()
                 .unwrap_or_else(|| app.package_info().name.clone());
-            let store = Store::load(app.path().app_config_dir()?.join("settings.json"));
+            let folder = if cfg!(feature = "self-test") {
+                // Tests start with the defaults and leave the user's settings alone.
+                std::env::temp_dir().join(format!("self-test-{}", std::process::id()))
+            } else {
+                app.path().app_config_dir()?
+            };
+            let store = Store::load(folder.join("settings.json"));
             let settings = store.get();
             if let Some(analysis) = settings.analysis() {
                 app.state::<Session>().change_settings(analysis);
             }
             app.manage(store);
             let theme = theme_override().or(commands::theme_of(settings.theme));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(title)
                 .theme(theme)
                 .inner_size(1200.0, 760.0)
-                .min_inner_size(800.0, 520.0)
-                .build()?;
+                .min_inner_size(800.0, 520.0);
+            // The header of the UI takes the place of the title bar.
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 31.0));
+            window.build()?;
             let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
             app.state::<Session>().open(paths);
             Ok(())

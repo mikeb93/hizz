@@ -1,6 +1,6 @@
 // Measures rendering, transfer and drawing. Only used in benchmark builds.
 
-import { finishBenchmark, renderView, type ViewRequest } from './backend';
+import { finishTest, renderView, type ViewRequest } from './backend';
 import { decodeImage } from './pixels';
 
 const ROUNDS = 60;
@@ -18,7 +18,7 @@ function nextFrame(): Promise<number> {
 export async function benchmark(view: Omit<ViewRequest, 'width' | 'height' | 'level' | 'scale' | 'colormap'>) {
   const canvas = document.querySelector('canvas');
   const context = canvas?.getContext('2d');
-  if (!canvas || !context) return finishBenchmark('no canvas');
+  if (!canvas || !context) return finishTest('no canvas', false);
 
   const lines = [navigator.userAgent];
   for (const [width, height] of [
@@ -57,5 +57,5 @@ export async function benchmark(view: Omit<ViewRequest, 'width' | 'height' | 'le
       describe('  frame to frame', total),
     );
   }
-  return finishBenchmark(lines.join('\n'));
+  return finishTest(lines.join('\n'), true);
 }

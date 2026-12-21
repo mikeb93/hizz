@@ -80,6 +80,8 @@ export interface Failure {
   reason: FailureReason;
   /** Name of an unsupported format, if it was recognised. */
   format: string | null;
+  /** Description for support requests, in English. */
+  detail: string;
 }
 
 export interface ViewRequest {
@@ -108,8 +110,13 @@ export function chooseFile(): Promise<void> {
   return invoke('choose_file');
 }
 
-export function loadSettings(): Promise<Settings> {
-  return invoke('load_settings');
+/** What the UI needs before it can show anything. */
+export function start(): Promise<{ settings: Settings; systemLanguage: string | null }> {
+  return invoke('start');
+}
+
+export function quit(): Promise<void> {
+  return invoke('quit');
 }
 
 /** Applies and stores the settings. A new FFT size or window starts a new analysis. */
@@ -137,6 +144,7 @@ export function copyImage(pixels: Uint8Array, width: number): Promise<void> {
   return invoke('copy_image', pixels, { headers: { width: String(width) } });
 }
 
-export function finishBenchmark(report: string): Promise<void> {
-  return invoke('finish_benchmark', { report });
+/** Reports the result of a test and quits. Only exists in test builds. */
+export function finishTest(report: string, success: boolean): Promise<void> {
+  return invoke('finish_test', { report, success });
 }

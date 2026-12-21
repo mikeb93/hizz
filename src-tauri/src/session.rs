@@ -63,6 +63,8 @@ pub enum Event {
         reason: Reason,
         /// Name of an unsupported format, if it was recognised.
         format: Option<String>,
+        /// Description for support requests, in English.
+        detail: String,
     },
 }
 
@@ -215,16 +217,16 @@ impl Session {
             let result = catch_unwind(AssertUnwindSafe(|| {
                 session.analyse(id, &source, &name, settings, &cancel)
             }));
-            let (reason, format) = match result {
+            let (reason, detail, format) = match result {
                 Ok(Ok(())) => return,
                 Ok(Err(error)) => {
-                    let reason = Reason::from(&error);
+                    let (reason, detail) = (Reason::from(&error), error.to_string());
                     match error {
-                        DecodeError::Unsupported(format) => (reason, format),
-                        _ => (reason, None),
+                        DecodeError::Unsupported(format) => (reason, detail, format),
+                        _ => (reason, detail, None),
                     }
                 }
-                Err(_) => (Reason::Internal, None),
+                Err(_) => (Reason::Internal, "decoder panicked".to_owned(), None),
             };
             if !cancel.load(Ordering::Relaxed) {
                 session.send(Event::Failed {
@@ -232,6 +234,7 @@ impl Session {
                     name,
                     reason,
                     format,
+                    detail,
                 });
             }
         });
