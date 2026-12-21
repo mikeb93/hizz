@@ -18,3 +18,13 @@ all = { level = "warn", priority = -1 }
 codegen-units = 1
 lto = true
 strip = true
+
+# Decoding and FFT are far too slow without optimisation, even for development.
+[profile.dev.package]
+engine.opt-level = 3
+realfft.opt-level = 3
+rustfft.opt-level = 3
+symphonia-core.opt-level = 3
+symphonia-bundle-flac.opt-level = 3
+symphonia-codec-pcm.opt-level = 3
+symphonia-format-riff.opt-level = 3
