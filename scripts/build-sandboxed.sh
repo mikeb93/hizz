@@ -4,9 +4,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+export APP_VARIANT=mas
 npm run tauri build -- --debug --bundles app --no-sign
 app=$(ls -d target/debug/bundle/macos/*.app)
 codesign --force --sign - --options runtime \
   --entitlements src-tauri/entitlements.mas.plist "$app"
 codesign --display --entitlements - "$app"
+node scripts/check-variant.mjs mas target/debug/hizz
 echo "Ready: $app"
