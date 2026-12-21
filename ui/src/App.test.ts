@@ -277,6 +277,16 @@ test('keeps two points and shows their difference', async () => {
   expect(readings()).toHaveLength(1);
 });
 
+test('finds the frequency under the pointer right after the layout has changed', async () => {
+  await start(opened, finished);
+  // The plot is already twice as high, but the size observer has not reported it yet.
+  const rect = new DOMRect(0, 0, SIZE, 2 * SIZE);
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(rect);
+  const channels = document.querySelectorAll('.channel').length;
+  await fireEvent.pointerMove(plot(), { clientX: 0, clientY: SIZE / channels });
+  await waitFor(() => expect(readings()[0]).toMatch(/ 1[01]\.\d+ kHz /));
+});
+
 test('speaks German if the system or the setting says so', async () => {
   systemLanguage = 'de-AT';
   await start(opened, finished);

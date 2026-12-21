@@ -66,7 +66,9 @@
   let grabbing = $state(false);
   let pinchScale = 1;
 
-  const channelHeight = $derived((height - GAP * (channels.length - 1)) / channels.length);
+  const heightOfChannel = (total: number) =>
+    (total - GAP * (channels.length - 1)) / channels.length;
+  const channelHeight = $derived(heightOfChannel(height));
   const horizontal = $derived(timeTicks(view.time, width / 90));
   const vertical = $derived(frequencyTicks(view.frequency, view.scale, channelHeight / 40));
   const isZoomed = $derived(
@@ -84,13 +86,12 @@
 
   /** Channel and position (0 to 1, from the lower left corner) at a point of the window. */
   function locate(event: MouseEvent) {
+    // Measured now, because `height` is still the old one right after the layout has changed.
     const rect = plot.getBoundingClientRect();
+    const size = heightOfChannel(rect.height);
     const top = event.clientY - rect.top;
-    const index = Math.min(
-      channels.length - 1,
-      Math.max(0, Math.floor(top / (channelHeight + GAP))),
-    );
-    const part = (top - index * (channelHeight + GAP)) / channelHeight;
+    const index = Math.min(channels.length - 1, Math.max(0, Math.floor(top / (size + GAP))));
+    const part = (top - index * (size + GAP)) / size;
     return {
       channel: channels[index] ?? null,
       across: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
