@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -158,6 +159,71 @@ fn bit_rate_is_measured() {
     assert!((190_000..200_000).contains(&mp3.summary.bits_per_second));
 }
 
+/// First sample of the tone in each part of a file.
+fn tone_starts(path: &Path) -> Vec<usize> {
+    let mut samples = Vec::new();
+    let mut planes = Vec::new();
+    let mut decoder = Decoder::open(path).unwrap();
+    while decoder.next_block(&mut planes).unwrap() {
+        samples.extend_from_slice(&planes[0]);
+    }
+    assert_eq!(decoder.skipped_packets(), 0);
+    let is_loud = |part: &[f32]| part.iter().any(|sample| sample.abs() > 0.25);
+    // Quiet for 10 ms, then loud.
+    (480..samples.len())
+        .filter(|index| samples[*index].abs() > 0.25 && !is_loud(&samples[index - 480..*index]))
+        .collect()
+}
+
+#[test]
+fn the_time_axis_starts_where_the_audio_starts() {
+    for name in [
+        "start.wav",
+        "start.mp3",
+        "start-aac.m4a",
+        "start-vorbis.ogg",
+        "start-1.opus",
+    ] {
+        let Some(path) = file(name) else { continue };
+        let starts = tone_starts(&path);
+        assert_eq!(starts.len(), 1, "{name}: {starts:?}");
+        assert!(starts[0].abs_diff(48_000) < 20, "{name}: {starts:?}");
+    }
+}
+
+#[test]
+fn joined_recordings_are_shown_completely() {
+    let Some(path) = file("start-joined.opus") else {
+        return;
+    };
+    let starts = tone_starts(&path);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    assert!(starts[0].abs_diff(48_000) < 20, "{starts:?}");
+    assert!(starts[1].abs_diff(3 * 48_000) < 20, "{starts:?}");
+    // A section in the second recording shows the same as the overview.
+    let overview = analyse(&path).unwrap().cache;
+    let view = View {
+        channel: ChannelChoice::Single(0),
+        width: 300,
+        height: 100,
+        time: (2.8, 3.2),
+        frequency: (0.0, 2000.0),
+        scale: FrequencyScale::Linear,
+        level: (-60.0, 0.0),
+    };
+    let section = Section::plan(&overview, &view).unwrap();
+    let never = AtomicBool::new(false);
+    let detail = analysis::analyse_section(&path, Settings::default(), section, &never).unwrap();
+    let pixels = render(&overview, detail.as_ref(), &view).unwrap();
+    let level = |x: usize| pixels[50 * 300 + x];
+    assert!(
+        level(20) < 60 && level(280) > 180,
+        "{} {}",
+        level(20),
+        level(280)
+    );
+}
+
 #[test]
 fn jumping_ends_up_at_the_right_position() {
     for (name, tolerance) in [
@@ -264,11 +330,12 @@ fn problems_are_told_apart() {
         assert_eq!(analyse(&path).err(), Some(expected), "{name}");
     }
     // Only the macOS version of ffmpeg can create these.
-    for profile in ["4", "28"] {
+    for profile in ["4", "28", "hidden"] {
         let path = file("no-audio.mp4").unwrap();
         let path = path.with_file_name(format!("unsupported-heaac-{profile}.m4a"));
         if path.exists() {
-            assert_eq!(analyse(&path).err(), Some(unsupported("HE-AAC")));
+            let error = analyse(&path).err();
+            assert_eq!(error, Some(unsupported("HE-AAC")), "{profile}");
         }
     }
     let missing = analyse("does-not-exist.wav".as_ref()).err();

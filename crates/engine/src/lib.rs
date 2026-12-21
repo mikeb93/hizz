@@ -7,6 +7,7 @@ pub mod colormap;
 pub mod decode;
 mod identify;
 pub mod level;
+mod mp4;
 pub mod render;
 pub mod spectrogram;
 pub mod stft;

@@ -6,7 +6,7 @@
 
 import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -166,6 +166,22 @@ encode(sweep, 'sweep-alac.m4a', ['-c:a', 'alac']);
 encode(sweep, 'sweep-aac.m4a', ['-c:a', 'aac', '-b:a', '192k']);
 encode(sweep, 'sweep-vorbis.ogg', ['-ac', '2', ...vorbisArgs]);
 
+// A tone that starts after exactly one second shows whether the time axis is right.
+// The faint noise in front of it is there because ffmpeg's AAC encoder can hang on silence.
+const start = 'start.wav';
+save(
+  start,
+  wav([signal(SECONDS, rate, (t) => (t < 1 ? 0 : 0.5 * Math.sin(2 * Math.PI * LEFT_HZ * t)) + 0.001 * (random() - 0.5))], rate, 24),
+);
+encode(start, 'start.mp3', ['-c:a', 'libmp3lame', '-b:a', '192k']);
+encode(start, 'start-aac.m4a', ['-c:a', 'aac', '-b:a', '192k']);
+if (hasLibvorbis) encode(start, 'start-vorbis.ogg', vorbisArgs);
+for (const part of [1, 2]) {
+  encode(start, `start-${part}.opus`, ['-c:a', 'libopus', '-b:a', '128k', '-serial_offset', String(part)]);
+}
+// Several recordings in one file, as some web radio recorders write them.
+save('start-joined.opus', Buffer.concat([1, 2].map((part) => readFileSync(join(OUT, `start-${part}.opus`)))));
+
 // Damaged and unsupported files. They must never crash the application.
 const intact = wav([sine(LEFT_HZ, 0.5, SECONDS, rate)], rate, 16);
 const corrupted = Buffer.from(intact);
@@ -186,6 +202,14 @@ if (encoders.stdout.includes(' aac_at ')) {
       '-c:a', 'aac_at', '-profile:a', profile, '-b:a', '32k',
     ]);
   }
+  // HE-AAC that the header describes as ordinary AAC with half the sample rate.
+  encode('unsupported-heaac-4.m4a', 'heaac.aac', ['-c', 'copy']);
+  encode('heaac.aac', 'hidden.m4a', ['-c', 'copy', '-bsf:a', 'aac_adtstoasc']);
+  const hidden = readFileSync(join(OUT, 'hidden.m4a'));
+  // The rate follows 28 bytes after the name of the sample entry.
+  hidden.writeUInt16BE(24000, hidden.indexOf('mp4a', hidden.indexOf('stsd')) + 28);
+  save('unsupported-heaac-hidden.m4a', hidden);
+  for (const name of ['heaac.aac', 'hidden.m4a']) rmSync(join(OUT, name));
 }
 // A video without sound.
 encode('signal-silence.wav', 'no-audio.mp4', [

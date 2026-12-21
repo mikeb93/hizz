@@ -24,6 +24,7 @@ use symphonia::core::units::{TimeBase, Timestamp};
 use symphonia_adapter_libopus::OpusDecoder;
 
 use crate::identify;
+use crate::mp4::{self, Priming};
 
 /// Files with more channels are most likely damaged and would need too much memory.
 const MAX_CHANNELS: usize = 32;
@@ -32,6 +33,11 @@ const MAX_CHANNELS: usize = 32;
 const MAX_GAP_SECONDS: i64 = 30;
 /// Longest block of silence that is returned at once.
 const SILENCE_BLOCK: u64 = 1 << 16;
+/// Encoders add up to a few thousand samples at the beginning. Files that start later were
+/// cut in an editor, and everything in them is shown.
+const MAX_PRIMING: i64 = 8192;
+/// Packets that are searched for signs of HE-AAC.
+const EXAMINED_PACKETS: usize = 16;
 /// Lossy decoders need a moment after a jump until their output is right.
 const WARM_UP_SECONDS: f64 = 0.25;
 
@@ -112,8 +118,14 @@ pub struct Decoder {
     /// Difference between time stamps and decoded samples, for example because the
     /// encoder added samples at the beginning.
     offset: i64,
+    /// Samples that were left out at the beginning. The decoder still needs them.
+    priming: u64,
     /// Samples per channel returned so far. Unknown right after a jump.
     position: Option<u64>,
+    /// End of the first recording, if others can follow in the same file.
+    first_part: Option<u64>,
+    /// A new recording has begun and its time stamps start again.
+    new_part: bool,
     silence: u64,
     /// Decoded block that waits until the silence before it has been returned.
     held: Option<Vec<Vec<f32>>>,
@@ -151,12 +163,23 @@ impl Decoder {
         extension: Option<&str>,
     ) -> Result<Self, DecodeError> {
         let read = |source| guarded(|| Self::from_format(probe(source, extension)));
-        match read(open()?) {
+        let mut decoder = match read(open()?) {
             // Some readers look at the end of the file first and give up if it is missing.
             // Without the ability to jump they read whatever is there.
-            Err(DecodeError::Damaged) => read(Box::new(Unseekable(open()?))),
-            result => result,
+            Err(DecodeError::Damaged) => read(Box::new(Unseekable(open()?)))?,
+            result => result?,
+        };
+        if decoder.info.codec == "AAC"
+            && guarded(|| Ok(has_hidden_sbr(probe(open()?, extension)?, decoder.track_id)))?
+        {
+            return Err(DecodeError::Unsupported(Some("HE-AAC".to_owned())));
         }
+        if decoder.info.container == "MP4"
+            && let Some(priming) = mp4::priming(&mut open()?)
+        {
+            decoder.skip_priming(priming);
+        }
+        Ok(decoder)
     }
 
     fn from_format(
@@ -221,7 +244,10 @@ impl Decoder {
             decoder,
             info,
             offset: 0,
+            priming: 0,
             position: Some(0),
+            first_part: None,
+            new_part: false,
             silence: 0,
             held: None,
             skipped_packets: 0,
@@ -231,6 +257,9 @@ impl Decoder {
             .map(|ticks| decoder.to_frames(ticks) as u64)
             .or(num_frames)
             .filter(|frames| *frames > 0);
+        if container == "Ogg" {
+            decoder.first_part = decoder.info.expected_frames;
+        }
         decoder.read_first_block()?;
         Ok(decoder)
     }
@@ -295,6 +324,9 @@ impl Decoder {
             if frames == 0 {
                 continue;
             }
+            if std::mem::take(&mut self.new_part) {
+                self.offset += self.end_of(&packet) - (self.position() + frames as u64) as i64;
+            }
             let start = self.end_of(&packet) - frames as i64;
             let Some(position) = self.position else {
                 // First block after a jump. Samples before the start do not count.
@@ -325,8 +357,14 @@ impl Decoder {
     /// The next block can start earlier, see [`Self::position`]. After an error the
     /// decoder has to be opened again.
     pub fn seek(&mut self, frame: u64) -> Result<(), DecodeError> {
+        if self.first_part.is_some_and(|end| frame >= end) {
+            // The reader only jumps within a recording. The next block is the first one of
+            // the file, and the caller skips everything up to `frame`.
+            return Ok(());
+        }
         let rate = f64::from(self.info.sample_rate);
-        let target = (frame as f64 - WARM_UP_SECONDS * rate).max(0.0) + self.offset as f64;
+        let target = frame as f64 - WARM_UP_SECONDS * rate;
+        let target = target.max(-(self.priming as f64)) + self.offset as f64;
         let ticks = self.time_base.map_or(target, |base| {
             target / rate * f64::from(base.denom.get()) / f64::from(base.numer.get())
         });
@@ -365,6 +403,62 @@ impl Decoder {
         Err(DecodeError::Damaged)
     }
 
+    /// Leaves out the samples that the encoder has added at the beginning.
+    fn skip_priming(&mut self, priming: Priming) {
+        let frames = match priming {
+            Priming::Ticks(ticks) => self.to_frames(ticks),
+            Priming::Samples(samples) => samples,
+        };
+        let expected = self.info.expected_frames.unwrap_or(u64::MAX);
+        if !(1..=MAX_PRIMING).contains(&frames) || frames as u64 >= expected {
+            return;
+        }
+        self.info.expected_frames = self.info.expected_frames.map(|all| all - frames as u64);
+        self.offset += frames;
+        self.priming = frames as u64;
+        let silence = self.silence.min(frames as u64);
+        self.silence -= silence;
+        let rest = frames as usize - silence as usize;
+        if let Some(held) = &mut self.held {
+            if rest < held.first().map_or(0, Vec::len) {
+                held.iter_mut().for_each(|plane| drop(plane.drain(..rest)));
+            } else {
+                // The same as after a jump: samples before the start do not count.
+                self.held = None;
+                self.position = None;
+            }
+        }
+    }
+
+    /// Continues with the next recording in a file that consists of several.
+    ///
+    /// Returns `false` if it does not fit to the one before.
+    fn start_next_part(&mut self) -> bool {
+        if self.position.is_none() {
+            // After a jump to the very end nothing tells where this recording begins.
+            return false;
+        }
+        let Some(track) = self.format.default_track(TrackType::Audio) else {
+            return false;
+        };
+        let Some(CodecParameters::Audio(params)) = &track.codec_params else {
+            return false;
+        };
+        let Ok(decoder) = make_decoder(params) else {
+            return false;
+        };
+        let rate = decoder.codec_params().sample_rate.or(params.sample_rate);
+        let channels = params.channels.as_ref().map(|channels| channels.count());
+        if rate != Some(self.info.sample_rate) || channels != Some(self.info.channels) {
+            return false;
+        }
+        self.track_id = track.id;
+        self.time_base = track.time_base;
+        self.decoder = decoder;
+        self.new_part = true;
+        true
+    }
+
     fn next_packet(&mut self) -> Result<Option<Packet>, DecodeError> {
         loop {
             let result = guarded(|| Ok(self.format.next_packet()));
@@ -375,6 +469,8 @@ impl Decoder {
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
+                Err(SymphoniaError::ResetRequired)
+                    if guarded(|| Ok(self.start_next_part())) == Ok(true) => {}
                 Err(SymphoniaError::IoError(error)) if error.kind() != ErrorKind::UnexpectedEof => {
                     return Err(error.into());
                 }
@@ -472,6 +568,58 @@ fn probe(
     )?)
 }
 
+/// Whether AAC packets carry the upper half of the frequencies in a way that the header
+/// does not mention. Without it, the file would seem to end at half of its bandwidth.
+fn has_hidden_sbr(mut format: Box<dyn FormatReader>, track_id: u32) -> bool {
+    let (mut packets, mut hits) = (0, 0);
+    while packets < EXAMINED_PACKETS
+        && let Ok(Some(packet)) = format.next_packet()
+    {
+        if packet.track_id == track_id {
+            packets += 1;
+            hits += usize::from(ends_with_sbr(&packet.data));
+        }
+    }
+    // A single packet can look like this by chance.
+    packets >= 4 && hits * 4 >= packets * 3
+}
+
+/// Whether the last element of an AAC packet contains spectral band replication (SBR).
+///
+/// Elements have no table of contents, but this one is always at the end. So every
+/// possible length is tried, and the bits in front of it have to announce that length.
+fn ends_with_sbr(data: &[u8]) -> bool {
+    let total = data.len() * 8;
+    let bits = |from: usize, count: usize| {
+        (from..from + count).fold(0, |value, index| {
+            value << 1 | usize::from(data[index / 8] >> (7 - index % 8) & 1)
+        })
+    };
+    // Up to seven zeros fill the last byte after the end mark `111`.
+    (0..8).any(|padding| {
+        let Some(end) = total.checked_sub(padding + 3) else {
+            return false;
+        };
+        if bits(end, 3) != 0b111 || bits(end + 3, padding) != 0 {
+            return false;
+        }
+        (1..=269_usize).any(|length| {
+            // Element type `110`, length in 4 or 12 bits, then the kind of content.
+            let head = if length < 15 { 7 } else { 15 };
+            let Some(start) = end.checked_sub(length * 8 + head) else {
+                return false;
+            };
+            let announced = match bits(start + 3, 4) {
+                15 => 14 + bits(start + 7, 8),
+                short => short,
+            };
+            bits(start, 3) == 0b110
+                && announced == length
+                && matches!(bits(start + head, 4), 0xd | 0xe)
+        })
+    })
+}
+
 fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, DecodeError> {
     static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
         let mut registry = CodecRegistry::new();
@@ -527,4 +675,60 @@ fn bit_depth(params: &AudioCodecParameters) -> Option<u32> {
         return matches!(depth, 16 | 20 | 24 | 32).then_some((*depth).into());
     }
     params.bits_per_sample
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Packs groups of bits into bytes and fills the last one with zeros.
+    fn packet(groups: &[(u32, u32)]) -> Vec<u8> {
+        let bits: Vec<bool> = groups
+            .iter()
+            .flat_map(|(value, count)| (0..*count).rev().map(move |bit| value >> bit & 1 == 1))
+            .collect();
+        bits.chunks(8)
+            .map(|chunk| {
+                let byte = chunk.iter().fold(0, |byte, bit| byte << 1 | u8::from(*bit));
+                byte << (8 - chunk.len())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sbr_is_found_at_the_end_of_a_packet() {
+        // Audio data, fill element with a length, kind of content, content, end mark.
+        let short = |kind| {
+            [
+                (0x5a5a5, 20),
+                (0b110, 3),
+                (3, 4),
+                (kind, 4),
+                (0, 20),
+                (0b111, 3),
+            ]
+        };
+        let long = |kind| {
+            let mut groups = vec![
+                (0x5a5a5, 20),
+                (0b110, 3),
+                (15, 4),
+                (26, 8),
+                (kind, 4),
+                (0, 4),
+            ];
+            groups.extend([(0x55, 8); 39]);
+            groups.push((0b111, 3));
+            groups
+        };
+        for kind in [0xd, 0xe] {
+            assert!(ends_with_sbr(&packet(&short(kind))));
+            assert!(ends_with_sbr(&packet(&long(kind))));
+        }
+        // Ordinary filling.
+        assert!(!ends_with_sbr(&packet(&short(0))));
+        assert!(!ends_with_sbr(&packet(&long(1))));
+        assert!(!ends_with_sbr(&[]));
+        assert!(!ends_with_sbr(&[0xff]));
+    }
 }
