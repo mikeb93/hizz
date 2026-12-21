@@ -180,10 +180,13 @@ const steps: [string, () => Promise<void>][] = [
         [0, '16384'],
         [1, 'blackmanHarris'],
       ] as const) {
+        const start = performance.now();
         choose(find<HTMLSelectElement>('aside select', index), value);
         await sleep(100);
         await until('analysis', isReady);
         await aim(0, 0.5, 1000, TONE);
+        const seconds = (performance.now() - start) / 1000;
+        if (seconds > 3) throw new Error(`${value} took ${seconds.toFixed(1)} s`);
       }
       choose(find<HTMLSelectElement>('aside select', 2), 'average');
       await until('one channel', () => document.querySelectorAll('.channel').length === 1);

@@ -69,8 +69,12 @@ pub fn save_settings(
 ) -> Result<(), &'static str> {
     let analysis = settings.analysis().filter(|_| settings.is_valid());
     session.change_settings(analysis.ok_or("invalid settings")?);
-    // Without an own theme the window follows the system.
-    let _ = window.set_theme(theme_of(settings.theme));
+    // Only on a change: on Linux, following the system asks the desktop for its theme, which
+    // blocks the whole app for seconds if there is no answer.
+    if settings.theme != store.get().theme {
+        // Without an own theme the window follows the system.
+        let _ = window.set_theme(theme_of(settings.theme));
+    }
     store.set(settings).map_err(|_| "settings not stored")
 }
 
