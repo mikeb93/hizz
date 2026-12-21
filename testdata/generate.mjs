@@ -81,7 +81,8 @@ function encode(source, target, args) {
   if (result.status !== 0) throw new Error(`ffmpeg failed for ${target}:\n${result.stderr}`);
 }
 
-// Some ffmpeg builds lack libvorbis. The built-in encoder only supports stereo.
+// Some ffmpeg builds lack libvorbis. The built-in encoder only supports stereo and
+// distorts the signal, so its files are no use for checking levels.
 const encoders = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
 if (encoders.error) throw new Error(`ffmpeg could not be started: ${encoders.error.message}`);
 const hasLibvorbis = encoders.stdout.includes(' libvorbis ');
@@ -144,7 +145,7 @@ for (const hz of RATES) {
     const source = `format-${hz}-24-${layout}.wav`;
     const base = `format-${hz}-${layout}`;
     encode(source, `${base}-aac.m4a`, ['-c:a', 'aac', '-b:a', '192k']);
-    if (hasLibvorbis || layout === 'stereo') {
+    if (hasLibvorbis) {
       encode(source, `${base}-vorbis.ogg`, vorbisArgs);
     } else {
       console.warn(`Skipped ${base}-vorbis.ogg: this ffmpeg build has no libvorbis`);
@@ -153,6 +154,17 @@ for (const hz of RATES) {
     if (hz === 48000) encode(source, `${base}.opus`, ['-c:a', 'libopus', '-b:a', '128k']);
   }
 }
+
+// The sweep sounds different at every moment, so it shows whether jumping within a
+// file ends up at the right position.
+const sweep = 'signal-sweep.wav';
+encode(sweep, 'sweep.aiff', ['-c:a', 'pcm_s24be']);
+encode(sweep, 'sweep.flac', ['-c:a', 'flac']);
+encode(sweep, 'sweep.mp3', ['-c:a', 'libmp3lame', '-b:a', '192k']);
+encode(sweep, 'sweep.opus', ['-c:a', 'libopus', '-b:a', '128k']);
+encode(sweep, 'sweep-alac.m4a', ['-c:a', 'alac']);
+encode(sweep, 'sweep-aac.m4a', ['-c:a', 'aac', '-b:a', '192k']);
+encode(sweep, 'sweep-vorbis.ogg', ['-ac', '2', ...vorbisArgs]);
 
 // Damaged and unsupported files. They must never crash the application.
 const intact = wav([sine(LEFT_HZ, 0.5, SECONDS, rate)], rate, 16);
@@ -165,5 +177,19 @@ save('broken-truncated.wav', intact.subarray(0, Math.floor(intact.length / 3)));
 save('broken-random.wav', corrupted);
 save('broken-not-audio.flac', Buffer.from('This is not an audio file.\n'));
 encode('format-48000-16-stereo.wav', 'unsupported.wv', ['-c:a', 'wavpack']);
+encode('format-48000-16-stereo.wav', 'unsupported-ac3.mp4', ['-c:a', 'ac3']);
+encode('format-48000-16-stereo.wav', 'unsupported-surround.m4a', ['-ac', '6', '-c:a', 'aac']);
+if (encoders.stdout.includes(' aac_at ')) {
+  // Only macOS can create HE-AAC here. The profiles are HE-AAC and HE-AAC v2.
+  for (const profile of ['4', '28']) {
+    encode('format-48000-16-stereo.wav', `unsupported-heaac-${profile}.m4a`, [
+      '-c:a', 'aac_at', '-profile:a', profile, '-b:a', '32k',
+    ]);
+  }
+}
+// A video without sound.
+encode('signal-silence.wav', 'no-audio.mp4', [
+  '-f', 'lavfi', '-i', 'color=s=64x64:d=1', '-map', '1:v', '-c:v', 'mpeg4',
+]);
 
 console.log(`Test files written to ${OUT}`);
