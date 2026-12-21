@@ -86,19 +86,31 @@ const NYQUIST = 22050;
 /** The window lowers tones between two frequency steps by up to 1.5 dB. */
 const TONE = /−[67][.,]\d dBFS/;
 
+/** Reading of the crosshair alone. The kept points next to it also show levels. */
+const reading = () =>
+  (document.querySelector('footer dl dd')?.textContent ?? '').replaceAll(/\s+/g, ' ');
+
 /**
  * Moves the crosshair onto a tone, like a person looking for the brightest spot. Events only
  * have whole coordinates, so the calculated place can be a pixel off. Returns the place.
  */
 async function aim(channel: number, across: number, hertz: number, level: RegExp) {
+  // The old level stays visible until the new one is known. So start where it is quiet.
+  point('pointermove', channel, across, 0.75);
+  await until('quiet place', () => /dBFS/.test(reading()) && !level.test(reading()));
   const { height } = find('.channel', channel).getBoundingClientRect();
+  const seen: string[] = [];
   for (const offset of [0, 1, -1, 2, -2]) {
     const up = hertz / NYQUIST + offset / height;
     point('pointermove', channel, across, up);
-    await sleep(150);
-    if (level.test(footer())) return up;
+    const start = performance.now();
+    while (performance.now() - start < 1500) {
+      await sleep(20);
+      if (level.test(reading())) return up;
+    }
+    seen.push(reading());
   }
-  throw new Error(`no ${String(level)} at ${hertz} Hz, footer: ${footer()}`);
+  throw new Error(`no ${String(level)} at ${hertz} Hz, but ${seen.join(' | ')}`);
 }
 
 const steps: [string, () => Promise<void>][] = [
@@ -115,7 +127,7 @@ const steps: [string, () => Promise<void>][] = [
     'measure: the crosshair shows frequency and level',
     async () => {
       await aim(1, 0.5, 3000, TONE);
-      near(Number(/([\d.,]+) kHz/.exec(footer())?.[1]?.replace(',', '.')), 3, 0.1, 'frequency');
+      near(Number(/([\d.,]+) kHz/.exec(reading())?.[1]?.replace(',', '.')), 3, 0.1, 'frequency');
     },
   ],
   [
@@ -222,12 +234,23 @@ const steps: [string, () => Promise<void>][] = [
   ],
 ];
 
+/** The real mouse can rest or move over the window and must not disturb the test. */
+function ignoreRealMouse() {
+  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave', 'wheel']) {
+    const stop = (event: Event) => {
+      if (event.isTrusted) event.stopImmediatePropagation();
+    };
+    window.addEventListener(type, stop, { capture: true });
+  }
+}
+
 let started = false;
 
 /** Runs once, although the steps start further analyses. */
 export async function endToEnd() {
   if (started) return;
   started = true;
+  ignoreRealMouse();
   const lines: string[] = [navigator.userAgent];
   let failed = false;
   for (const [name, run] of steps) {
