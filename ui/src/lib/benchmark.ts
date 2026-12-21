@@ -1,6 +1,7 @@
 // Measures rendering, transfer and drawing. Only used in benchmark builds.
 
 import { finishBenchmark, renderView, type ViewRequest } from './backend';
+import { decodeImage } from './pixels';
 
 const ROUNDS = 60;
 
@@ -34,7 +35,7 @@ export async function benchmark(view: Omit<ViewRequest, 'width' | 'height' | 'le
       const begin = performance.now();
       const buffer = await renderView({ ...view, width, height, level: [-110 + round, 0] });
       const received = performance.now();
-      context.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
+      context.putImageData(decodeImage(buffer, width, height), 0, 0);
       // Reading a pixel back forces the drawing to finish.
       context.getImageData(0, 0, 1, 1);
       const drawn = performance.now();

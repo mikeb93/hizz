@@ -31,6 +31,7 @@ fn main() {
             commands::connect,
             commands::choose_file,
             commands::render_view,
+            commands::set_analysis,
             #[cfg(feature = "bench")]
             commands::finish_benchmark,
         ])
@@ -45,9 +46,7 @@ fn main() {
                 }
                 WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
                     session.send(Event::Dragging { active: false });
-                    if let Some(path) = paths.first() {
-                        session.open(path.clone());
-                    }
+                    session.open(paths.clone());
                 }
                 WindowEvent::Destroyed => session.cancel(),
                 _ => {}
@@ -66,9 +65,8 @@ fn main() {
                 .inner_size(1200.0, 760.0)
                 .min_inner_size(800.0, 520.0)
                 .build()?;
-            if let Some(path) = std::env::args_os().nth(1) {
-                app.state::<Session>().open(PathBuf::from(path));
-            }
+            let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
+            app.state::<Session>().open(paths);
             Ok(())
         })
         .run(tauri::generate_context!());

@@ -16,8 +16,11 @@ test('formats times', () => {
 });
 
 test('places ticks along the axis', () => {
-  expect(timeTicks(300, 10).map((tick) => tick.label)).toEqual(
+  expect(timeTicks([0, 300], 10).map((tick) => tick.label)).toEqual(
     ['0:00', '0:30', '1:00', '1:30', '2:00', '2:30', '3:00', '3:30', '4:00', '4:30', '5:00'],
+  );
+  expect(timeTicks([59.9, 60.1], 4).map((tick) => tick.label)).toEqual(
+    ['0:59.90', '0:59.95', '1:00.00', '1:00.05', '1:00.10'],
   );
   const ticks = frequencyTicks(24000, 6);
   expect(ticks.map((tick) => tick.label)).toEqual(['0 Hz', '5 kHz', '10 kHz', '15 kHz', '20 kHz']);
@@ -25,7 +28,7 @@ test('places ticks along the axis', () => {
 });
 
 test('returns no ticks for an empty or endless axis', () => {
-  expect(timeTicks(0, 10)).toEqual([]);
-  expect(timeTicks(Infinity, 10)).toEqual([]);
+  expect(timeTicks([0, 0], 10)).toEqual([]);
+  expect(timeTicks([0, Infinity], 10)).toEqual([]);
   expect(frequencyTicks(NaN, 5)).toEqual([]);
 });

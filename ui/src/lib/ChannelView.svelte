@@ -1,18 +1,21 @@
 <script lang="ts">
   import { renderView } from './backend';
+  import { decodeImage } from './pixels';
 
   interface Props {
     id: number;
-    channel: number;
-    duration: number;
+    /** `null` is the average of all channels. */
+    channel: number | null;
+    /** Visible part of the file in seconds. */
+    time: [number, number];
     maxFrequency: number;
     level: [number, number];
-    /** Changes whenever new columns are available. */
-    analysed: number;
+    /** Changes whenever there is something new to draw. */
+    revision: number;
     label: string;
   }
 
-  const { id, channel, duration, maxFrequency, level, analysed, label }: Props = $props();
+  const { id, channel, time, maxFrequency, level, revision, label }: Props = $props();
 
   let canvas: HTMLCanvasElement;
   let width = $state(0);
@@ -32,7 +35,7 @@
 
   $effect(() => {
     // Every value that is read here triggers a new image.
-    void [id, channel, duration, maxFrequency, level, analysed, width, height];
+    void [id, channel, time, maxFrequency, level, revision, width, height];
     void draw();
   });
 
@@ -45,20 +48,20 @@
     busy = true;
     do {
       outdated = false;
-      if (width < 1 || height < 1 || !(duration > 0)) break;
+      if (width < 1 || height < 1 || !(time[1] > time[0])) break;
       const request = {
         id,
         channel,
         width,
         height,
-        time: [0, duration] as [number, number],
+        time,
         frequency: [0, maxFrequency] as [number, number],
         level,
       };
       try {
-        const pixels = new Uint8ClampedArray(await renderView(request));
+        const buffer = await renderView(request);
         if (request.id !== id) continue;
-        const image = new ImageData(pixels, request.width, request.height);
+        const image = decodeImage(buffer, request.width, request.height);
         // Resizing clears the canvas, so it happens together with drawing.
         if (canvas.width !== image.width) canvas.width = image.width;
         if (canvas.height !== image.height) canvas.height = image.height;

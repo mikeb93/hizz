@@ -33,7 +33,7 @@ function ticks(from: number, to: number, step: number, format: (value: number) =
 }
 
 export function formatTime(seconds: number, step = 1): string {
-  const decimals = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step) - 1e-9));
+  const decimals = step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step) - 1e-9));
   // Round first, so that 59.96 becomes 1:00.0 and not 0:60.0.
   const rounded = Number(seconds.toFixed(decimals));
   const hours = Math.floor(rounded / 3600);
@@ -44,9 +44,9 @@ export function formatTime(seconds: number, step = 1): string {
     : `${minutes}:${rest}`;
 }
 
-export function timeTicks(duration: number, maxTicks: number): Tick[] {
-  const step = timeStep(duration, maxTicks);
-  return ticks(0, duration, step, (value) => formatTime(value, step));
+export function timeTicks([from, to]: [number, number], maxTicks: number): Tick[] {
+  const step = timeStep(to - from, maxTicks);
+  return ticks(from, to, step, (value) => formatTime(value, step));
 }
 
 export function frequencyTicks(maximum: number, maxTicks: number): Tick[] {

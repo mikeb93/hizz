@@ -1,13 +1,15 @@
 //! The open file, its running analysis and the messages to the UI.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use engine::analysis;
+use engine::analysis::{self, Section, Settings};
+use engine::colormap::inferno;
 use engine::decode::{DecodeError, Decoder};
+use engine::render::{View, encode, render};
 use engine::spectrogram::Spectrogram;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -28,7 +30,12 @@ pub enum Event {
     },
     Opened {
         id: u32,
+        /// Stays the same when a file is analysed again with other settings.
+        file: u32,
         name: String,
+        /// Number of files that were chosen as well, but not opened.
+        ignored_files: usize,
+        container: String,
         codec: String,
         sample_rate: u32,
         channels: usize,
@@ -44,11 +51,18 @@ pub enum Event {
         id: u32,
         seconds: f64,
         skipped_packets: u64,
+        bits_per_second: u64,
+    },
+    /// A section with a higher resolution is ready to be drawn.
+    Refined {
+        id: u32,
     },
     Failed {
         id: u32,
         name: String,
         reason: Reason,
+        /// Name of an unsupported format, if it was recognised.
+        format: Option<String>,
     },
 }
 
@@ -58,18 +72,20 @@ pub enum Reason {
     NotFound,
     PermissionDenied,
     Unsupported,
+    Protected,
     NoAudioTrack,
     Damaged,
     Io,
     Internal,
 }
 
-impl From<DecodeError> for Reason {
-    fn from(error: DecodeError) -> Self {
+impl From<&DecodeError> for Reason {
+    fn from(error: &DecodeError) -> Self {
         match error {
             DecodeError::NotFound => Self::NotFound,
             DecodeError::PermissionDenied => Self::PermissionDenied,
-            DecodeError::Unsupported => Self::Unsupported,
+            DecodeError::Unsupported(_) => Self::Unsupported,
+            DecodeError::Protected => Self::Protected,
             DecodeError::NoAudioTrack => Self::NoAudioTrack,
             DecodeError::Damaged => Self::Damaged,
             DecodeError::Io => Self::Io,
@@ -86,14 +102,38 @@ struct State {
     channel: Option<Channel<Event>>,
     /// Messages from before the UI was ready.
     waiting: Vec<Event>,
+    settings: Settings,
     last_id: u32,
     current: Option<Analysis>,
 }
 
+/// What the user opened.
+#[derive(Clone)]
+struct Source {
+    path: PathBuf,
+    file: u32,
+    ignored_files: usize,
+}
+
 struct Analysis {
     id: u32,
+    source: Source,
+    settings: Settings,
     cancel: Arc<AtomicBool>,
     cache: Option<Arc<Mutex<Spectrogram>>>,
+    /// Finished section with a higher resolution.
+    detail: Option<(Section, Arc<Spectrogram>)>,
+    /// Section that is being analysed or could not be read.
+    pending: Option<(Section, Arc<AtomicBool>)>,
+}
+
+impl Analysis {
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some((_, cancel)) = &self.pending {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Session {
@@ -120,69 +160,180 @@ impl Session {
         }
     }
 
-    /// Cancels the running analysis and starts a new one in its own thread.
-    pub fn open(&self, path: PathBuf) {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let id = {
-            let mut state = self.state();
-            if let Some(previous) = &state.current {
-                previous.cancel.store(true, Ordering::Relaxed);
-            }
-            state.last_id += 1;
-            let id = state.last_id;
-            state.current = Some(Analysis {
-                id,
-                cancel: Arc::clone(&cancel),
-                cache: None,
-            });
-            id
+    /// Opens the first of the files. The UI tells the user about the others.
+    pub fn open(&self, paths: Vec<PathBuf>) {
+        let ignored_files = paths.len().saturating_sub(1);
+        let Some(path) = paths.into_iter().next() else {
+            return;
         };
+        let mut state = self.state();
+        let source = Source {
+            path,
+            file: state.last_id + 1,
+            ignored_files,
+        };
+        self.start(&mut state, source);
+    }
+
+    /// Changes the settings and analyses the open file again.
+    pub fn change_settings(&self, settings: Settings) {
+        let mut state = self.state();
+        if state.settings == settings {
+            return;
+        }
+        state.settings = settings;
+        if let Some(source) = state.current.as_ref().map(|current| current.source.clone()) {
+            self.start(&mut state, source);
+        }
+    }
+
+    /// Cancels the running analysis and starts a new one in its own thread.
+    fn start(&self, state: &mut State, source: Source) {
+        if let Some(previous) = &state.current {
+            previous.cancel();
+        }
+        state.last_id += 1;
+        let id = state.last_id;
+        let settings = state.settings;
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.current = Some(Analysis {
+            id,
+            source: source.clone(),
+            settings,
+            cancel: Arc::clone(&cancel),
+            cache: None,
+            detail: None,
+            pending: None,
+        });
         let session = self.clone();
         std::thread::spawn(move || {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let name = source.path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
             // A panic in a decoder must not take the application down.
             let result = catch_unwind(AssertUnwindSafe(|| {
-                session.analyse(id, &path, &name, &cancel)
+                session.analyse(id, &source, &name, settings, &cancel)
             }));
-            let reason = match result {
+            let (reason, format) = match result {
                 Ok(Ok(())) => return,
-                Ok(Err(error)) => error.into(),
-                Err(_) => Reason::Internal,
+                Ok(Err(error)) => {
+                    let reason = Reason::from(&error);
+                    match error {
+                        DecodeError::Unsupported(format) => (reason, format),
+                        _ => (reason, None),
+                    }
+                }
+                Err(_) => (Reason::Internal, None),
             };
             if !cancel.load(Ordering::Relaxed) {
-                session.send(Event::Failed { id, name, reason });
+                session.send(Event::Failed {
+                    id,
+                    name,
+                    reason,
+                    format,
+                });
             }
         });
     }
 
     pub fn cancel(&self) {
         if let Some(analysis) = &self.state().current {
-            analysis.cancel.store(true, Ordering::Relaxed);
+            analysis.cancel();
         }
     }
 
-    /// Cache of the given analysis, if it is still the current one.
-    pub fn cache(&self, id: u32) -> Option<Arc<Mutex<Spectrogram>>> {
-        let state = self.state();
-        let analysis = state.current.as_ref().filter(|current| current.id == id)?;
-        analysis.cache.clone()
+    /// Draws a view and starts to analyse it in more detail if that is worthwhile.
+    pub fn render(&self, id: u32, view: &View) -> Result<Vec<u8>, &'static str> {
+        let (cache, detail) = {
+            let state = self.state();
+            let current = state.current.as_ref().filter(|current| current.id == id);
+            let current = current.ok_or("outdated")?;
+            let cache = current.cache.clone().ok_or("outdated")?;
+            (
+                cache,
+                current
+                    .detail
+                    .as_ref()
+                    .map(|(_, detail)| Arc::clone(detail)),
+            )
+        };
+        let (pixels, wanted) = {
+            let cache = analysis::lock(&cache);
+            let pixels = render(&cache, detail.as_deref(), view).ok_or("invalid view")?;
+            let wanted = cache.is_complete().then(|| Section::plan(&cache, view));
+            (pixels, wanted.flatten())
+        };
+        if let Some(section) = wanted {
+            self.refine(id, section);
+        }
+        Ok(encode(&inferno(), &pixels))
+    }
+
+    /// Analyses a section in the background, unless an equivalent one exists.
+    fn refine(&self, id: u32, section: Section) {
+        let mut state = self.state();
+        let Some(current) = state.current.as_mut().filter(|current| current.id == id) else {
+            return;
+        };
+        let finished = current.detail.as_ref().map(|(section, _)| section);
+        let pending = current.pending.as_ref().map(|(section, _)| section);
+        if finished
+            .into_iter()
+            .chain(pending)
+            .any(|known| known.replaces(&section))
+        {
+            return;
+        }
+        if let Some((_, cancel)) = &current.pending {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        current.pending = Some((section, Arc::clone(&cancel)));
+        let path = current.source.path.clone();
+        let settings = current.settings;
+        let session = self.clone();
+        std::thread::spawn(move || {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                analysis::analyse_section(&path, settings, section, &cancel)
+            }));
+            // After an error the overview stays visible. The section remains registered,
+            // so that it is not tried again and again.
+            if let Ok(Ok(Some(detail))) = result {
+                session.show_detail(id, section, detail);
+            }
+        });
+    }
+
+    fn show_detail(&self, id: u32, section: Section, detail: Spectrogram) {
+        {
+            let mut state = self.state();
+            let Some(current) = state.current.as_mut().filter(|current| current.id == id) else {
+                return;
+            };
+            if current
+                .pending
+                .as_ref()
+                .is_none_or(|(pending, _)| *pending != section)
+            {
+                return;
+            }
+            current.pending = None;
+            current.detail = Some((section, Arc::new(detail)));
+        }
+        self.send(Event::Refined { id });
     }
 
     fn analyse(
         &self,
         id: u32,
-        path: &Path,
+        source: &Source,
         name: &str,
+        settings: Settings,
         cancel: &AtomicBool,
     ) -> Result<(), DecodeError> {
-        let mut decoder = Decoder::open(path)?;
+        let mut decoder = Decoder::open(&source.path)?;
         let info = decoder.info().clone();
         let to_seconds = |frames: u64| frames as f64 / f64::from(info.sample_rate);
-        let cache = Arc::new(Mutex::new(analysis::new_cache(&decoder)));
+        let cache = Arc::new(Mutex::new(analysis::new_cache(&info, settings)));
         {
             let mut state = self.state();
             match &mut state.current {
@@ -192,7 +343,10 @@ impl Session {
         }
         self.send(Event::Opened {
             id,
+            file: source.file,
             name: name.to_owned(),
+            ignored_files: source.ignored_files,
+            container: info.container.to_owned(),
             codec: info.codec.to_owned(),
             sample_rate: info.sample_rate,
             channels: info.channels,
@@ -201,7 +355,7 @@ impl Session {
         });
 
         let mut last_progress: Option<Instant> = None;
-        let summary = analysis::analyse(&mut decoder, &cache, cancel, |frames| {
+        let summary = analysis::analyse(&mut decoder, settings, &cache, cancel, |frames| {
             if last_progress.is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL) {
                 last_progress = Some(Instant::now());
                 self.send(Event::Progress {
@@ -215,6 +369,7 @@ impl Session {
                 id,
                 seconds: to_seconds(summary.frames),
                 skipped_packets: summary.skipped_packets,
+                bits_per_second: summary.bits_per_second,
             });
         }
         Ok(())
