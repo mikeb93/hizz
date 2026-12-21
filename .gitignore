@@ -1,0 +1,14 @@
+/target/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+node_modules/
+dist/
+testdata/generated/
+.DS_Store
+.env
+.env.*
+*.p8
+*.p12
+*.cer
+*.provisionprofile
+/docs/
