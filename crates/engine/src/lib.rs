@@ -2,4 +2,10 @@
 //!
 //! This crate must not depend on Tauri, so it can be tested on its own.
 
+pub mod analysis;
+pub mod colormap;
+pub mod decode;
 pub mod level;
+pub mod render;
+pub mod spectrogram;
+pub mod stft;
