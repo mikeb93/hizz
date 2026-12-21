@@ -4,8 +4,9 @@
   import {
     chooseFile,
     connect,
+    DEFAULT_SETTINGS,
     FFT_SIZES,
-    setAnalysis,
+    saveSettings,
     type BackendEvent,
     type Failure,
     type FailureReason,
@@ -54,6 +55,7 @@
 
   const duration = $derived(finished ? analysed : Math.max(file?.expectedSeconds ?? 0, analysed));
   const maxFrequency = $derived((file?.sampleRate ?? 0) / 2);
+  const frequency = $derived<[number, number]>([0, maxFrequency]);
   const time = $derived<TimeRange>(zoom ?? [0, duration]);
   const details = $derived(
     file
@@ -83,7 +85,7 @@
     return [channelChoice === 'average' ? null : channelChoice];
   });
   const vertical = $derived(
-    frequencyTicks(maxFrequency, plotHeight / Math.max(1, channels.length) / 40),
+    frequencyTicks(frequency, 'linear', plotHeight / Math.max(1, channels.length) / 40),
   );
   const levels = [0, -20, -40, -60, -80, -100];
 
@@ -168,7 +170,7 @@
   }
 
   function applySettings() {
-    void setAnalysis(fftSize, windowName);
+    void saveSettings({ ...DEFAULT_SETTINGS, fftSize, window: windowName });
   }
 
   onMount(() => {
@@ -243,7 +245,9 @@
               id={file.id}
               {channel}
               {time}
-              {maxFrequency}
+              {frequency}
+              scale="linear"
+              colormap="inferno"
               {level}
               {revision}
               label="Spectrogram of {file.name}, {channel === null

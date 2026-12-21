@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { renderView } from './backend';
+  import { renderView, type ColormapName, type FrequencyScale } from './backend';
   import { decodeImage } from './pixels';
 
   interface Props {
@@ -8,14 +8,18 @@
     channel: number | null;
     /** Visible part of the file in seconds. */
     time: [number, number];
-    maxFrequency: number;
+    /** Visible frequencies in Hz. */
+    frequency: [number, number];
+    scale: FrequencyScale;
+    colormap: ColormapName;
     level: [number, number];
     /** Changes whenever there is something new to draw. */
     revision: number;
     label: string;
   }
 
-  const { id, channel, time, maxFrequency, level, revision, label }: Props = $props();
+  const { id, channel, time, frequency, scale, colormap, level, revision, label }: Props =
+    $props();
 
   let canvas: HTMLCanvasElement;
   let width = $state(0);
@@ -35,7 +39,7 @@
 
   $effect(() => {
     // Every value that is read here triggers a new image.
-    void [id, channel, time, maxFrequency, level, revision, width, height];
+    void [id, channel, time, frequency, scale, colormap, level, revision, width, height];
     void draw();
   });
 
@@ -55,8 +59,10 @@
         width,
         height,
         time,
-        frequency: [0, maxFrequency] as [number, number],
+        frequency,
+        scale,
         level,
+        colormap,
       };
       try {
         const buffer = await renderView(request);

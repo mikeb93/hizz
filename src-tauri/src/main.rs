@@ -3,12 +3,14 @@
 
 mod commands;
 mod session;
+mod settings;
 
 use std::path::PathBuf;
 
 use tauri::{DragDropEvent, Manager, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::session::{Event, Session};
+use crate::settings::Store;
 
 /// Theme override for checking both appearances, e.g. `APP_THEME=dark`.
 /// Release builds always follow the system.
@@ -27,11 +29,16 @@ fn main() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .manage(commands::SystemClipboard::default())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::choose_file,
             commands::render_view,
-            commands::set_analysis,
+            commands::load_settings,
+            commands::save_settings,
+            commands::probe_point,
+            commands::save_image,
+            commands::copy_image,
             #[cfg(feature = "bench")]
             commands::finish_benchmark,
         ])
@@ -59,9 +66,16 @@ fn main() {
                 .product_name
                 .clone()
                 .unwrap_or_else(|| app.package_info().name.clone());
+            let store = Store::load(app.path().app_config_dir()?.join("settings.json"));
+            let settings = store.get();
+            if let Some(analysis) = settings.analysis() {
+                app.state::<Session>().change_settings(analysis);
+            }
+            app.manage(store);
+            let theme = theme_override().or(commands::theme_of(settings.theme));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(title)
-                .theme(theme_override())
+                .theme(theme)
                 .inner_size(1200.0, 760.0)
                 .min_inner_size(800.0, 520.0)
                 .build()?;

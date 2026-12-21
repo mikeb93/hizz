@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use engine::analysis::{self, Section, Settings};
-use engine::colormap::inferno;
+use engine::colormap::Colormap;
 use engine::decode::{DecodeError, Decoder};
-use engine::render::{View, encode, render};
+use engine::render::{View, encode, probe, render};
 use engine::spectrogram::Spectrogram;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -114,6 +114,8 @@ struct Source {
     file: u32,
     ignored_files: usize,
 }
+
+type Caches = (Arc<Mutex<Spectrogram>>, Option<Arc<Spectrogram>>);
 
 struct Analysis {
     id: u32,
@@ -242,20 +244,13 @@ impl Session {
     }
 
     /// Draws a view and starts to analyse it in more detail if that is worthwhile.
-    pub fn render(&self, id: u32, view: &View) -> Result<Vec<u8>, &'static str> {
-        let (cache, detail) = {
-            let state = self.state();
-            let current = state.current.as_ref().filter(|current| current.id == id);
-            let current = current.ok_or("outdated")?;
-            let cache = current.cache.clone().ok_or("outdated")?;
-            (
-                cache,
-                current
-                    .detail
-                    .as_ref()
-                    .map(|(_, detail)| Arc::clone(detail)),
-            )
-        };
+    pub fn render(
+        &self,
+        id: u32,
+        view: &View,
+        colormap: Colormap,
+    ) -> Result<Vec<u8>, &'static str> {
+        let (cache, detail) = self.caches(id).ok_or("outdated")?;
         let (pixels, wanted) = {
             let cache = analysis::lock(&cache);
             let pixels = render(&cache, detail.as_deref(), view).ok_or("invalid view")?;
@@ -265,7 +260,93 @@ impl Session {
         if let Some(section) = wanted {
             self.refine(id, section);
         }
-        Ok(encode(&inferno(), &pixels))
+        Ok(encode(&colormap.palette(), &pixels))
+    }
+
+    /// Draws a view for export. Unlike [`Self::render`], it waits until the image has
+    /// its full resolution.
+    pub fn render_final(
+        &self,
+        id: u32,
+        view: &View,
+        colormap: Colormap,
+    ) -> Result<Vec<u8>, &'static str> {
+        let (cache, mut detail) = self.caches(id).ok_or("outdated")?;
+        let wanted = Section::plan(&analysis::lock(&cache), view);
+        if let Some(section) = wanted {
+            detail = Some(self.finished_section(id, section)?);
+        }
+        Self::draw(&cache, detail.as_deref(), view, colormap)
+    }
+
+    /// Returns a section from the last time or analyses it now.
+    fn finished_section(
+        &self,
+        id: u32,
+        section: Section,
+    ) -> Result<Arc<Spectrogram>, &'static str> {
+        let (path, settings, cancel) = {
+            let state = self.state();
+            let current = state.current.as_ref().filter(|current| current.id == id);
+            let current = current.ok_or("outdated")?;
+            // The channels of a file are drawn one after another from the same section.
+            if let Some((known, detail)) = &current.detail
+                && known.replaces(&section)
+            {
+                return Ok(Arc::clone(detail));
+            }
+            (
+                current.source.path.clone(),
+                current.settings,
+                Arc::clone(&current.cancel),
+            )
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            analysis::analyse_section(&path, settings, section, &cancel)
+        }));
+        let Ok(Ok(Some(detail))) = result else {
+            return Err("section not readable");
+        };
+        let detail = Arc::new(detail);
+        let mut state = self.state();
+        if let Some(current) = state.current.as_mut().filter(|current| current.id == id) {
+            current.detail = Some((section, Arc::clone(&detail)));
+        }
+        Ok(detail)
+    }
+
+    fn draw(
+        cache: &Mutex<Spectrogram>,
+        detail: Option<&Spectrogram>,
+        view: &View,
+        colormap: Colormap,
+    ) -> Result<Vec<u8>, &'static str> {
+        let pixels = render(&analysis::lock(cache), detail, view).ok_or("invalid view")?;
+        Ok(encode(&colormap.palette(), &pixels))
+    }
+
+    /// Level at a pixel of a view, or `None` if there is nothing to read.
+    pub fn probe(&self, id: u32, view: &View, pixel: (usize, usize)) -> Option<f32> {
+        let (cache, detail) = self.caches(id)?;
+        probe(&analysis::lock(&cache), detail.as_deref(), view, pixel)
+    }
+
+    /// Name of the open file without its extension.
+    pub fn file_stem(&self) -> Option<String> {
+        let state = self.state();
+        let stem = state.current.as_ref()?.source.path.file_stem()?;
+        Some(stem.to_string_lossy().into_owned())
+    }
+
+    /// Overview and the finished section of an analysis, unless it is outdated.
+    fn caches(&self, id: u32) -> Option<Caches> {
+        let state = self.state();
+        let current = state.current.as_ref().filter(|current| current.id == id)?;
+        let detail = current.detail.as_ref();
+        Some((
+            current.cache.clone()?,
+            detail.map(|(_, detail)| Arc::clone(detail)),
+        ))
     }
 
     /// Analyses a section in the background, unless an equivalent one exists.

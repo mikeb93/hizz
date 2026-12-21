@@ -1,10 +1,11 @@
 //! Turns cached levels into pixels.
 
 use std::num::NonZero;
+use std::ops::Range;
 use std::thread;
 
 use crate::colormap::{Palette, TRANSPARENT};
-use crate::level::{code_powers, code_to_dbfs, power_to_code};
+use crate::level::{MIN_DBFS, code_powers, code_to_dbfs, power_to_code};
 use crate::spectrogram::Spectrogram;
 
 /// Largest accepted image side in pixels.
@@ -23,6 +24,15 @@ pub enum ChannelChoice {
     Average,
 }
 
+/// How frequencies are spread over the height of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrequencyScale {
+    #[default]
+    Linear,
+    /// Every octave gets the same height.
+    Logarithmic,
+}
+
 /// Section of a spectrogram and the size it is drawn at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
@@ -31,8 +41,10 @@ pub struct View {
     pub height: usize,
     /// Visible time range in seconds.
     pub time: (f64, f64),
-    /// Visible frequency range in Hz, lowest first.
+    /// Visible frequency range in Hz, lowest first. Must not start at 0 on a
+    /// logarithmic scale.
     pub frequency: (f64, f64),
+    pub scale: FrequencyScale,
     /// Levels of the darkest and the brightest colour in dBFS.
     pub level: (f32, f32),
 }
@@ -44,7 +56,30 @@ impl View {
             .all(|side| (1..=MAX_SIDE).contains(side))
             && is_range(self.time)
             && is_range(self.frequency)
+            && (self.scale == FrequencyScale::Linear || self.frequency.0 > 0.0)
             && is_range((self.level.0.into(), self.level.1.into()))
+    }
+
+    fn seconds_per_pixel(&self) -> f64 {
+        (self.time.1 - self.time.0) / self.width as f64
+    }
+
+    fn channels(&self, cache: &Spectrogram) -> Option<Range<usize>> {
+        let channels = match self.channel {
+            ChannelChoice::Single(channel) => channel..channel.checked_add(1)?,
+            ChannelChoice::Average => 0..cache.channels(),
+        };
+        (channels.end <= cache.channels()).then_some(channels)
+    }
+
+    /// Frequency at a distance from the upper edge, in pixels.
+    fn frequency_at(&self, y: f64) -> f64 {
+        let (low, high) = self.frequency;
+        let part = 1.0 - y / self.height as f64;
+        match self.scale {
+            FrequencyScale::Linear => low + part * (high - low),
+            FrequencyScale::Logarithmic => low * (high / low).powf(part),
+        }
     }
 }
 
@@ -63,16 +98,10 @@ pub fn render(
     detail: Option<&Spectrogram>,
     view: &View,
 ) -> Option<Vec<u8>> {
-    let channels = match view.channel {
-        ChannelChoice::Single(channel) => channel..channel + 1,
-        ChannelChoice::Average => 0..overview.channels(),
-    };
-    if !view.is_valid() || channels.end > overview.channels() {
+    if !view.is_valid() {
         return None;
     }
-    let seconds_per_pixel = (view.time.1 - view.time.0) / view.width as f64;
-    // Far more columns than pixels would only cost time.
-    let detail = detail.filter(|detail| detail.column_seconds() * 8.0 >= seconds_per_pixel);
+    let channels = view.channels(overview)?;
     let rows: Vec<(usize, usize)> = (0..view.height)
         .map(|y| bins_of_row(overview, view, y))
         .collect();
@@ -82,14 +111,7 @@ pub fn render(
     in_parallel(&mut turned, view.height, |first_x, part| {
         let mut painter = Painter::new(view, &rows, overview.bins(), channels.clone());
         for (index, output) in part.chunks_exact_mut(view.height).enumerate() {
-            let from = view.time.0 + (first_x + index) as f64 * seconds_per_pixel;
-            let source = [detail, Some(overview)]
-                .into_iter()
-                .flatten()
-                .find_map(|cache| {
-                    columns_at(cache, from, seconds_per_pixel).map(|range| (cache, range))
-                });
-            if let Some((cache, range)) = source {
+            if let Some((cache, range)) = source_of(overview, detail, view, first_x + index) {
                 painter.paint(cache, range, output);
             }
         }
@@ -110,6 +132,26 @@ pub fn render(
         }
     });
     Some(pixels)
+}
+
+/// Level that [`render`] shows at a pixel, in dBFS.
+///
+/// Returns `None` outside of the image and where nothing has been analysed yet.
+#[must_use]
+pub fn probe(
+    overview: &Spectrogram,
+    detail: Option<&Spectrogram>,
+    view: &View,
+    (x, y): (usize, usize),
+) -> Option<f32> {
+    if !view.is_valid() || x >= view.width || y >= view.height {
+        return None;
+    }
+    let rows = [bins_of_row(overview, view, y)];
+    let mut painter = Painter::new(view, &rows, overview.bins(), view.channels(overview)?);
+    let (cache, columns) = source_of(overview, detail, view, x)?;
+    let code = painter.with_codes(cache, columns, |codes, _| loudest(codes, rows[0]));
+    Some(code_to_dbfs(code).max(MIN_DBFS))
 }
 
 /// Bytes of an image for the UI: the palette, followed by the colour number of every pixel.
@@ -135,6 +177,23 @@ fn in_parallel(data: &mut [u8], line: usize, work: impl Fn(usize, &mut [u8]) + S
     });
 }
 
+/// Cache and columns that a pixel column shows.
+fn source_of<'a>(
+    overview: &'a Spectrogram,
+    detail: Option<&'a Spectrogram>,
+    view: &View,
+    x: usize,
+) -> Option<(&'a Spectrogram, (usize, usize))> {
+    let width = view.seconds_per_pixel();
+    let from = view.time.0 + x as f64 * width;
+    detail
+        // Far more columns than pixels would only cost time.
+        .filter(|detail| detail.column_seconds() * 8.0 >= width)
+        .into_iter()
+        .chain([overview])
+        .find_map(|cache| columns_at(cache, from, width).map(|range| (cache, range)))
+}
+
 /// Columns that a pixel starting at `from` shows, or `None` outside of the cache.
 fn columns_at(cache: &Spectrogram, from: f64, width: f64) -> Option<(usize, usize)> {
     let (start, end) = cache.covered();
@@ -154,7 +213,7 @@ fn columns_at(cache: &Spectrogram, from: f64, width: f64) -> Option<(usize, usiz
 /// Draws single pixel columns and keeps the memory for it.
 struct Painter<'a> {
     rows: &'a [(usize, usize)],
-    channels: std::ops::Range<usize>,
+    channels: Range<usize>,
     /// Level of colour 1 and number of colours per level code.
     scale: (f32, f32),
     mean: Vec<f32>,
@@ -165,12 +224,7 @@ struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
-    fn new(
-        view: &View,
-        rows: &'a [(usize, usize)],
-        bins: usize,
-        channels: std::ops::Range<usize>,
-    ) -> Self {
+    fn new(view: &View, rows: &'a [(usize, usize)], bins: usize, channels: Range<usize>) -> Self {
         let db_per_code = code_to_dbfs(1) - code_to_dbfs(0);
         let per_db = 254.0 / (view.level.1 - view.level.0);
         Self {
@@ -192,16 +246,28 @@ impl<'a> Painter<'a> {
         let key = Some((cache.column_seconds(), (first, last)));
         if self.previous != key {
             self.previous = key;
-            if self.channels.len() == 1 && last - first == 1 {
-                self.pick_colours(cache.column(self.channels.start, first));
-            } else {
-                self.average(cache, first, last);
-                let codes = std::mem::take(&mut self.codes);
-                self.pick_colours(&codes);
-                self.codes = codes;
-            }
+            self.with_codes(cache, (first, last), |codes, painter| {
+                painter.pick_colours(codes);
+            });
         }
         output.copy_from_slice(&self.colours);
+    }
+
+    /// Passes on the level codes of some columns, averaged if necessary.
+    fn with_codes<T>(
+        &mut self,
+        cache: &Spectrogram,
+        (first, last): (usize, usize),
+        work: impl FnOnce(&[u16], &mut Self) -> T,
+    ) -> T {
+        if self.channels.len() == 1 && last - first == 1 {
+            return work(cache.column(self.channels.start, first), self);
+        }
+        self.average(cache, first, last);
+        let codes = std::mem::take(&mut self.codes);
+        let result = work(&codes, self);
+        self.codes = codes;
+        result
     }
 
     fn average(&mut self, cache: &Spectrogram, first: usize, last: usize) {
@@ -222,24 +288,26 @@ impl<'a> Painter<'a> {
 
     fn pick_colours(&mut self, codes: &[u16]) {
         let (offset, per_code) = self.scale;
-        for (colour, (low, high)) in self.colours.iter_mut().zip(self.rows) {
-            // The maximum keeps narrow peaks visible at their true level.
-            let code = codes[*low..*high].iter().copied().max().unwrap_or(0);
+        for (colour, bins) in self.colours.iter_mut().zip(self.rows) {
+            let code = loudest(codes, *bins);
             *colour = (f32::from(code) * per_code + offset).clamp(1.0, 255.0) as u8;
         }
     }
+}
+
+/// The maximum keeps narrow peaks visible at their true level.
+fn loudest(codes: &[u16], (low, high): (usize, usize)) -> u16 {
+    codes[low..high].iter().copied().max().unwrap_or(0)
 }
 
 /// Bins covered by a pixel row, at least one.
 fn bins_of_row(cache: &Spectrogram, view: &View, y: usize) -> (usize, usize) {
     let nyquist = f64::from(cache.sample_rate()) / 2.0;
     let bins_per_hz = (cache.bins() - 1) as f64 / nyquist;
-    let hz_per_pixel = (view.frequency.1 - view.frequency.0) / view.height as f64;
-    let top = view.frequency.1 - y as f64 * hz_per_pixel;
     // Bin n is centred on its frequency and reaches half a bin to both sides.
     let to_bin = |hz: f64| (hz * bins_per_hz).round().max(0.0) as usize;
-    let low = to_bin(top - hz_per_pixel).min(cache.bins() - 1);
-    let high = to_bin(top).clamp(low + 1, cache.bins().max(low + 1));
+    let low = to_bin(view.frequency_at((y + 1) as f64)).min(cache.bins() - 1);
+    let high = to_bin(view.frequency_at(y as f64)).clamp(low + 1, cache.bins().max(low + 1));
     (low, high)
 }
 
@@ -255,6 +323,7 @@ mod tests {
             height: 5,
             time: (0.0, 8.0),
             frequency: (0.0, 4.0),
+            scale: FrequencyScale::Linear,
             level: (-100.0, 0.0),
         }
     }
@@ -294,6 +363,38 @@ mod tests {
         let pixels = render(&cache(40, true), None, &view).unwrap();
         // Half the power is -3 dB, so 3 % below full scale.
         assert_eq!(pixels[3 * 8], 247);
+    }
+
+    #[test]
+    fn octaves_have_the_same_height_on_a_logarithmic_scale() {
+        let mut view = view();
+        view.scale = FrequencyScale::Logarithmic;
+        view.height = 300;
+        view.frequency = (0.5, 4.0);
+        let pixels = render(&cache(40, true), None, &view).unwrap();
+        // The bin at 1 Hz reaches from 0.5 to 1.5 Hz, which is 1.58 of 3 octaves.
+        let loud = pixels.chunks(8).filter(|row| row[0] == 255).count();
+        assert!((157..=160).contains(&loud), "{loud}");
+        assert_eq!(pixels[299 * 8], 255);
+        view.frequency.0 = 0.0;
+        assert!(render(&cache(40, true), None, &view).is_none());
+    }
+
+    #[test]
+    fn readings_match_the_image() {
+        for (channel, tone) in [
+            (ChannelChoice::Single(0), 0.0),
+            (ChannelChoice::Average, -3.01),
+        ] {
+            let view = View { channel, ..view() };
+            let cache = cache(40, true);
+            let level = |x, y| probe(&cache, None, &view, (x, y));
+            assert!((level(2, 3).unwrap() - tone).abs() < 0.01);
+            assert_eq!(level(2, 0), Some(MIN_DBFS));
+            assert_eq!(level(8, 0), None);
+            assert_eq!(level(0, 5), None);
+        }
+        assert_eq!(probe(&cache(4, false), None, &view(), (7, 3)), None);
     }
 
     #[test]

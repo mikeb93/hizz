@@ -9,7 +9,7 @@ use common::{analyse, file};
 use engine::analysis::{self, Section, Settings};
 use engine::decode::{DecodeError, Decoder};
 use engine::level::code_to_dbfs;
-use engine::render::{ChannelChoice, View, render};
+use engine::render::{ChannelChoice, FrequencyScale, View, render};
 use engine::spectrogram::Spectrogram;
 
 /// Frequency and level of the loudest bin in the middle of the file.
@@ -215,6 +215,7 @@ fn sections_show_the_same_as_the_overview() {
                 height: 100,
                 time,
                 frequency: (0.0, 24_000.0),
+                scale: FrequencyScale::Linear,
                 level: (-80.0, 0.0),
             };
             let section = Section::plan(&overview, &view).unwrap();

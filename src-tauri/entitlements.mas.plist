@@ -4,8 +4,8 @@
 <dict>
   <key>com.apple.security.app-sandbox</key>
   <true/>
-  <!-- Files chosen in the dialog or dropped onto the window. -->
-  <key>com.apple.security.files.user-selected.read-only</key>
+  <!-- Files chosen in the dialog or dropped onto the window, and the place for exported images. -->
+  <key>com.apple.security.files.user-selected.read-write</key>
   <true/>
   <!-- WebKit stays blank in the sandbox without it, even for bundled pages. -->
   <key>com.apple.security.network.client</key>

@@ -1,3 +1,5 @@
+import type { FrequencyScale } from './backend';
+
 export interface Tick {
   value: number;
   label: string;
@@ -49,9 +51,55 @@ export function timeTicks([from, to]: [number, number], maxTicks: number): Tick[
   return ticks(from, to, step, (value) => formatTime(value, step));
 }
 
-export function frequencyTicks(maximum: number, maxTicks: number): Tick[] {
-  const step = decimalStep(maximum, maxTicks);
-  return ticks(0, maximum, step, (value) =>
-    value >= 1000 ? `${Number((value / 1000).toFixed(2))} kHz` : `${Math.round(value)} Hz`,
-  );
+/** Where a frequency lies between the lower (0) and the upper (1) end of the axis. */
+export function frequencyPosition(
+  value: number,
+  [low, high]: [number, number],
+  scale: FrequencyScale,
+): number {
+  return scale === 'linear'
+    ? (value - low) / (high - low)
+    : Math.log(value / low) / Math.log(high / low);
+}
+
+/** Opposite of `frequencyPosition`. */
+export function frequencyAt(
+  position: number,
+  [low, high]: [number, number],
+  scale: FrequencyScale,
+): number {
+  return scale === 'linear' ? low + position * (high - low) : low * (high / low) ** position;
+}
+
+function formatFrequency(value: number): string {
+  return value >= 1000 ? `${Number((value / 1000).toFixed(3))} kHz` : `${Number(value.toFixed(1))} Hz`;
+}
+
+export function frequencyTicks(
+  range: [number, number],
+  scale: FrequencyScale,
+  maxTicks: number,
+): Tick[] {
+  const [low, high] = range;
+  // Less than an octave looks almost linear, and round steps fit better.
+  if (scale === 'linear' || !(high / low > 2)) {
+    const step = decimalStep(high - low, maxTicks);
+    return ticks(low, high, step, formatFrequency).map((tick) => ({
+      ...tick,
+      position: frequencyPosition(tick.value, range, scale),
+    }));
+  }
+  if (!(low > 0) || !Number.isFinite(high)) return [];
+  const decades = Math.log10(high / low);
+  const digits = [[1, 2, 5], [1, 3], [1]].find((set) => set.length * decades <= maxTicks) ?? [1];
+  const result: Tick[] = [];
+  for (let power = Math.floor(Math.log10(low)); 10 ** power <= high; power += 1) {
+    for (const digit of digits) {
+      const value = digit * 10 ** power;
+      if (value < low * (1 - 1e-9) || value > high * (1 + 1e-9)) continue;
+      const position = frequencyPosition(value, range, scale);
+      result.push({ value, label: formatFrequency(value), position });
+    }
+  }
+  return result;
 }

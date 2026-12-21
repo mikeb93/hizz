@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use common::{analyse_decoder, wav};
 use engine::analysis::Settings;
 use engine::decode::Decoder;
-use engine::render::{ChannelChoice, View, render};
+use engine::render::{ChannelChoice, FrequencyScale, View, render};
 use engine::stft::Window;
 
 const WIDTH: usize = 240;
@@ -37,6 +37,7 @@ fn compare(name: &str, settings: Settings, channel: ChannelChoice, time: (f64, f
         height: HEIGHT,
         time,
         frequency: (0.0, 8000.0),
+        scale: FrequencyScale::Linear,
         level: (-110.0, 0.0),
     };
     let pixels = render(&cache, None, &view).unwrap();

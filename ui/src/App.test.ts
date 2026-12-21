@@ -3,7 +3,7 @@ import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import App from './App.svelte';
-import type { BackendEvent } from './lib/backend';
+import { DEFAULT_SETTINGS, type BackendEvent } from './lib/backend';
 
 const calls: string[] = [];
 let lastArgs: unknown;
@@ -100,8 +100,8 @@ test('changes the analysis and the visible channels', async () => {
   render(App);
   await send(opened);
   await fireEvent.change(screen.getByLabelText('FFT size'), { target: { value: '8192' } });
-  expect(calls.at(-1)).toBe('set_analysis');
-  expect(lastArgs).toEqual({ fftSize: 8192, window: 'hann' });
+  expect(calls.at(-1)).toBe('save_settings');
+  expect(lastArgs).toEqual({ settings: { ...DEFAULT_SETTINGS, fftSize: 8192 } });
 
   await fireEvent.change(screen.getByLabelText('Channel'), { target: { value: 'average' } });
   expect(screen.getAllByRole('img')).toHaveLength(1);

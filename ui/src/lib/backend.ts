@@ -15,6 +15,34 @@ export type FailureReason =
 export const FFT_SIZES = [512, 1024, 2048, 4096, 8192, 16384, 32768];
 
 export type WindowName = 'hann' | 'hamming' | 'blackmanHarris';
+export type FrequencyScale = 'linear' | 'logarithmic';
+export type ColormapName = 'inferno' | 'magma' | 'viridis' | 'greyscale';
+
+/** Remembered between two starts. */
+export interface Settings {
+  fftSize: number;
+  window: WindowName;
+  channel: 'all' | 'average';
+  scale: FrequencyScale;
+  colormap: ColormapName;
+  /** Levels of the darkest and the brightest colour in dBFS. */
+  level: [number, number];
+  theme: 'system' | 'light' | 'dark';
+  language: 'system' | 'en' | 'de';
+  sidebar: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  fftSize: 4096,
+  window: 'hann',
+  channel: 'all',
+  scale: 'linear',
+  colormap: 'inferno',
+  level: [-110, 0],
+  theme: 'system',
+  language: 'system',
+  sidebar: true,
+};
 
 export interface OpenedFile {
   /** Changes with every analysis. */
@@ -61,8 +89,13 @@ export interface ViewRequest {
   width: number;
   height: number;
   time: [number, number];
+  /** Must not start at 0 on a logarithmic scale. */
   frequency: [number, number];
+  scale: FrequencyScale;
   level: [number, number];
+  colormap: ColormapName;
+  /** Waits for the full resolution, for exported images. */
+  isFinal?: boolean;
 }
 
 export function connect(onEvent: (event: BackendEvent) => void): Promise<void> {
@@ -75,14 +108,33 @@ export function chooseFile(): Promise<void> {
   return invoke('choose_file');
 }
 
-/** Changes the settings and analyses the open file again. */
-export function setAnalysis(fftSize: number, window: WindowName): Promise<void> {
-  return invoke('set_analysis', { fftSize, window });
+export function loadSettings(): Promise<Settings> {
+  return invoke('load_settings');
+}
+
+/** Applies and stores the settings. A new FFT size or window starts a new analysis. */
+export function saveSettings(settings: Settings): Promise<void> {
+  return invoke('save_settings', { settings });
 }
 
 /** Returns an image for `decodeImage`. */
 export function renderView(request: ViewRequest): Promise<ArrayBuffer> {
   return invoke('render_view', { request });
+}
+
+/** Level in dBFS at a pixel of the image that `renderView` returns for the same request. */
+export function probePoint(request: ViewRequest, x: number, y: number): Promise<number | null> {
+  return invoke('probe_point', { request, x, y });
+}
+
+/** Asks where to save a PNG file. Returns `false` if the user cancelled. */
+export function saveImage(png: Uint8Array): Promise<boolean> {
+  return invoke('save_image', png);
+}
+
+/** Copies RGBA pixels to the clipboard. */
+export function copyImage(pixels: Uint8Array, width: number): Promise<void> {
+  return invoke('copy_image', pixels, { headers: { width: String(width) } });
 }
 
 export function finishBenchmark(report: string): Promise<void> {

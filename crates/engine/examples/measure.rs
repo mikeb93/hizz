@@ -7,9 +7,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use engine::analysis::{self, Section, Settings};
-use engine::colormap::inferno;
+use engine::colormap::Colormap;
 use engine::decode::Decoder;
-use engine::render::{ChannelChoice, View, encode, render};
+use engine::render::{ChannelChoice, FrequencyScale, View, encode, render};
 use engine::stft::Window;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         height,
         time,
         frequency: (0.0, f64::from(cache.sample_rate()) / 2.0),
+        scale: FrequencyScale::Linear,
         level: (-110.0, 0.0),
     };
     for (width, height) in [(1200, 600), (2400, 1200), (3840, 2160)] {
@@ -49,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|_| {
                 let start = Instant::now();
                 let pixels = render(&cache, None, &view(width, height, (0.0, seconds)));
-                pixels.map(|pixels| encode(&inferno(), &pixels).len());
+                pixels.map(|pixels| encode(&Colormap::Inferno.palette(), &pixels).len());
                 start.elapsed()
             })
             .collect();

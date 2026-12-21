@@ -1,14 +1,16 @@
 //! Commands the UI can call. The UI never passes file paths.
 
-use engine::analysis::Settings;
+use std::sync::{Mutex, PoisonError};
+
+use arboard::{Clipboard, ImageData};
 use engine::render::{ChannelChoice, View};
-use engine::stft::Window;
 use serde::Deserialize;
-use tauri::ipc::{Channel, Response};
-use tauri::{State, WebviewWindow};
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
+use tauri::{State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::session::{Event, Session};
+use crate::settings::{ColormapName, ScaleName, Settings, Store, ThemeName};
 
 /// Only filters the dialog. The content decides whether a file can be opened.
 const EXTENSIONS: &[&str] = &[
@@ -35,28 +37,32 @@ pub fn choose_file(window: WebviewWindow, session: State<'_, Session>) {
         });
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WindowName {
-    Hann,
-    Hamming,
-    BlackmanHarris,
+#[tauri::command]
+pub fn load_settings(store: State<'_, Store>) -> Settings {
+    store.get()
 }
 
-/// Changes the analysis settings and applies them to the open file.
-#[tauri::command]
-pub fn set_analysis(
+/// Applies and stores the settings. A new FFT size or window starts a new analysis.
+#[tauri::command(async)]
+pub fn save_settings(
+    window: WebviewWindow,
     session: State<'_, Session>,
-    fft_size: usize,
-    window: WindowName,
+    store: State<'_, Store>,
+    settings: Settings,
 ) -> Result<(), &'static str> {
-    let window = match window {
-        WindowName::Hann => Window::Hann,
-        WindowName::Hamming => Window::Hamming,
-        WindowName::BlackmanHarris => Window::BlackmanHarris,
-    };
-    session.change_settings(Settings::new(fft_size, window).ok_or("invalid settings")?);
-    Ok(())
+    let analysis = settings.analysis().filter(|_| settings.is_valid());
+    session.change_settings(analysis.ok_or("invalid settings")?);
+    // Without an own theme the window follows the system.
+    let _ = window.set_theme(theme_of(settings.theme));
+    store.set(settings).map_err(|_| "settings not stored")
+}
+
+pub fn theme_of(name: ThemeName) -> Option<Theme> {
+    match name {
+        ThemeName::System => None,
+        ThemeName::Light => Some(Theme::Light),
+        ThemeName::Dark => Some(Theme::Dark),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,7 +75,28 @@ pub struct ViewRequest {
     height: usize,
     time: (f64, f64),
     frequency: (f64, f64),
+    scale: ScaleName,
     level: (f32, f32),
+    colormap: ColormapName,
+    /// Waits for the full resolution, for exported images.
+    #[serde(default)]
+    is_final: bool,
+}
+
+impl ViewRequest {
+    fn view(&self) -> View {
+        View {
+            channel: self
+                .channel
+                .map_or(ChannelChoice::Average, ChannelChoice::Single),
+            width: self.width,
+            height: self.height,
+            time: self.time,
+            frequency: self.frequency,
+            scale: self.scale.into(),
+            level: self.level,
+        }
+    }
 }
 
 /// Returns an image as raw bytes, see [`engine::render::encode`].
@@ -78,17 +105,86 @@ pub fn render_view(
     session: State<'_, Session>,
     request: ViewRequest,
 ) -> Result<Response, &'static str> {
-    let view = View {
-        channel: request
-            .channel
-            .map_or(ChannelChoice::Average, ChannelChoice::Single),
-        width: request.width,
-        height: request.height,
-        time: request.time,
-        frequency: request.frequency,
-        level: request.level,
+    let (view, colormap) = (request.view(), request.colormap.into());
+    if request.is_final {
+        session.render_final(request.id, &view, colormap)
+    } else {
+        session.render(request.id, &view, colormap)
+    }
+    .map(Response::new)
+}
+
+/// Level in dBFS that the image of a view shows at a pixel.
+#[tauri::command(async)]
+pub fn probe_point(
+    session: State<'_, Session>,
+    request: ViewRequest,
+    x: usize,
+    y: usize,
+) -> Option<f32> {
+    session.probe(request.id, &request.view(), (x, y))
+}
+
+/// Asks where to save the PNG file in the body of the request.
+///
+/// Returns `false` if the user cancelled.
+#[tauri::command(async)]
+pub fn save_image(
+    window: WebviewWindow,
+    session: State<'_, Session>,
+    request: Request<'_>,
+) -> Result<bool, &'static str> {
+    let InvokeBody::Raw(png) = request.body() else {
+        return Err("no image");
     };
-    session.render(request.id, &view).map(Response::new)
+    let name = session.file_stem().unwrap_or_default();
+    let target = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("PNG", &["png"])
+        .set_file_name(format!("{name}.png"))
+        .blocking_save_file();
+    let Some(path) = target.and_then(|file| file.into_path().ok()) else {
+        return Ok(false);
+    };
+    std::fs::write(path, png).map_err(|_| "not writable")?;
+    Ok(true)
+}
+
+/// Stays open, because on Linux the image is gone when the clipboard is closed.
+#[derive(Default)]
+pub struct SystemClipboard(Mutex<Option<Clipboard>>);
+
+/// Copies the RGBA pixels in the body of the request.
+#[tauri::command(async)]
+pub fn copy_image(
+    clipboard: State<'_, SystemClipboard>,
+    request: Request<'_>,
+) -> Result<(), &'static str> {
+    let InvokeBody::Raw(pixels) = request.body() else {
+        return Err("no image");
+    };
+    let width = request.headers().get("width");
+    let width = width.and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
+    let width = width.filter(|width| *width > 0).ok_or("no size")?;
+    let height = pixels.len() / 4 / width;
+    if height == 0 || width * height * 4 != pixels.len() {
+        return Err("wrong size");
+    }
+    let mut clipboard = clipboard.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if clipboard.is_none() {
+        *clipboard = Clipboard::new().ok();
+    }
+    let image = ImageData {
+        width,
+        height,
+        bytes: pixels.into(),
+    };
+    clipboard
+        .as_mut()
+        .and_then(|clipboard| clipboard.set_image(image).ok())
+        .ok_or("clipboard not available")
 }
 
 /// Prints the measurements of the UI and quits. Only part of benchmark builds.
