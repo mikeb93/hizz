@@ -12,4 +12,11 @@ workspace = true
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+engine = { version = "0.1.0", path = "../crates/engine" }
+serde = { version = "1.0.230", features = ["derive"] }
 tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
+
+[features]
+# Lets the UI measure itself and report the result, see .github/workflows/ci.yml
+bench = []
