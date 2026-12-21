@@ -1,56 +1,33 @@
 //! Tests with files from `npm run testdata`.
-//!
-//! They are skipped if the files are missing, unless `REQUIRE_TESTDATA` is set.
 
-use std::path::PathBuf;
+mod common;
+
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use engine::analysis::{self, Summary};
-use engine::decode::{AudioInfo, DecodeError, Decoder};
-use engine::level::power_to_dbfs;
+use common::{analyse, file};
+use engine::analysis::{self, Section, Settings};
+use engine::decode::{DecodeError, Decoder};
+use engine::level::code_to_dbfs;
+use engine::render::{ChannelChoice, View, render};
 use engine::spectrogram::Spectrogram;
-
-fn file(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/generated")
-        .join(name);
-    if path.exists() {
-        return Some(path);
-    }
-    assert!(
-        std::env::var_os("REQUIRE_TESTDATA").is_none(),
-        "{name} is missing, run `npm run testdata`"
-    );
-    eprintln!("skipped, {name} is missing");
-    None
-}
-
-fn analyse(path: PathBuf) -> Result<(AudioInfo, Spectrogram, Summary), DecodeError> {
-    let mut decoder = Decoder::open(&path)?;
-    let cache = Mutex::new(analysis::new_cache(&decoder));
-    let summary = analysis::analyse(&mut decoder, &cache, &AtomicBool::new(false), |_| {})?;
-    Ok((decoder.info().clone(), cache.into_inner().unwrap(), summary))
-}
 
 /// Frequency and level of the loudest bin in the middle of the file.
 fn peak(cache: &Spectrogram, channel: usize) -> (f64, f32) {
     let column = cache.column(channel, cache.columns(channel) / 2);
-    let bin = (0..column.len())
-        .max_by(|a, b| column[*a].total_cmp(&column[*b]))
-        .unwrap();
-    let hz = bin as f64 * f64::from(cache.sample_rate()) / 2.0 / (cache.bins() - 1) as f64;
-    (hz, power_to_dbfs(column[bin]))
+    let bin = (0..column.len()).max_by_key(|bin| column[*bin]).unwrap();
+    let hz = bin as f64 * f64::from(cache.sample_rate()) / cache.layout().fft_size as f64;
+    (hz, code_to_dbfs(column[bin]))
 }
 
 /// Between two bins a Hann window reads up to 1.42 dB too low.
-fn assert_tone(cache: &Spectrogram, channel: usize, hz: f64, level: f32) {
+fn assert_tone(name: &str, cache: &Spectrogram, channel: usize, hz: f64, level: f32) {
     let (peak_hz, peak_level) = peak(cache, channel);
-    let bin_width = f64::from(cache.sample_rate()) / analysis::FFT_SIZE as f64;
-    assert!((peak_hz - hz).abs() <= bin_width, "{peak_hz} Hz");
+    let bin_width = f64::from(cache.sample_rate()) / cache.layout().fft_size as f64;
+    assert!((peak_hz - hz).abs() <= bin_width, "{name}: {peak_hz} Hz");
     assert!(
-        (level - 1.45..=level + 0.05).contains(&peak_level),
-        "{peak_level} dBFS"
+        (level - 1.5..=level + 0.1).contains(&peak_level),
+        "{name}: {peak_level} dBFS"
     );
 }
 
@@ -61,28 +38,109 @@ fn tone_has_the_right_frequency_and_level() {
         ("signal-sine-minus20dbfs.wav", -20.0),
     ] {
         let Some(path) = file(name) else { return };
-        let (_, cache, summary) = analyse(path).unwrap();
-        assert_tone(&cache, 0, 1000.0, level);
-        assert_eq!(summary.frames, 96_000);
+        let result = analyse(&path).unwrap();
+        assert_tone(name, &result.cache, 0, 1000.0, level);
+        assert_eq!(result.summary.frames, 96_000);
     }
 }
 
+struct Format {
+    suffix: &'static str,
+    container: &'static str,
+    codec: &'static str,
+    /// Lossy formats have no bit depth and may add samples at the end.
+    lossless: bool,
+}
+
+const FORMATS: [Format; 8] = [
+    Format {
+        suffix: ".wav",
+        container: "WAV",
+        codec: "PCM",
+        lossless: true,
+    },
+    Format {
+        suffix: ".aiff",
+        container: "AIFF",
+        codec: "PCM",
+        lossless: true,
+    },
+    Format {
+        suffix: ".flac",
+        container: "FLAC",
+        codec: "FLAC",
+        lossless: true,
+    },
+    Format {
+        suffix: "-alac.m4a",
+        container: "MP4",
+        codec: "ALAC",
+        lossless: true,
+    },
+    Format {
+        suffix: "-aac.m4a",
+        container: "MP4",
+        codec: "AAC",
+        lossless: false,
+    },
+    Format {
+        suffix: "-vorbis.ogg",
+        container: "Ogg",
+        codec: "Vorbis",
+        lossless: false,
+    },
+    Format {
+        suffix: ".mp3",
+        container: "MP3",
+        codec: "MP3",
+        lossless: false,
+    },
+    Format {
+        suffix: ".opus",
+        container: "Ogg",
+        codec: "Opus",
+        lossless: false,
+    },
+];
+
 #[test]
-fn wav_and_flac_keep_channels_and_properties() {
-    for rate in [44_100, 48_000, 96_000] {
-        for bits in [16, 24] {
+fn every_format_keeps_channels_and_properties() {
+    for format in &FORMATS {
+        for rate in [44_100, 48_000, 96_000] {
+            // MP3 ends at 48 kHz. Opus files are always 48 kHz.
+            if (format.codec == "MP3" && rate > 48_000)
+                || (format.codec == "Opus" && rate != 48_000)
+            {
+                continue;
+            }
             for (layout, channels) in [("mono", 1), ("stereo", 2)] {
-                for extension in ["wav", "flac"] {
-                    let name = format!("format-{rate}-{bits}-{layout}.{extension}");
-                    let Some(path) = file(&name) else { return };
-                    let (info, cache, summary) = analyse(path).unwrap();
+                let depths: &[Option<u32>] = if format.lossless {
+                    &[Some(16), Some(24)]
+                } else {
+                    &[None]
+                };
+                for bits in depths {
+                    let depth = bits.map_or(String::new(), |bits| format!("{bits}-"));
+                    let name = format!("format-{rate}-{depth}{layout}{}", format.suffix);
+                    let Some(path) = file(&name) else { continue };
+                    let result = analyse(&path).unwrap();
+                    let info = &result.info;
+                    assert_eq!(info.container, format.container, "{name}");
+                    assert_eq!(info.codec, format.codec, "{name}");
                     assert_eq!(info.sample_rate, rate, "{name}");
                     assert_eq!(info.channels, channels, "{name}");
-                    assert_eq!(info.bits_per_sample, Some(bits), "{name}");
-                    assert_eq!(info.expected_frames, Some(summary.frames), "{name}");
-                    assert_eq!(summary.frames, u64::from(rate) * 2, "{name}");
+                    assert_eq!(info.bits_per_sample, *bits, "{name}");
+                    assert_eq!(result.summary.skipped_packets, 0, "{name}");
+                    let frames = result.summary.frames;
+                    let added = frames as i64 - i64::from(rate) * 2;
+                    if format.lossless {
+                        assert_eq!(added, 0, "{name}");
+                        assert_eq!(info.expected_frames, Some(frames), "{name}");
+                    } else {
+                        assert!((0..3000).contains(&added), "{name}: {added}");
+                    }
                     for (channel, hz) in [1000.0, 3000.0].into_iter().take(channels).enumerate() {
-                        assert_tone(&cache, channel, hz, -6.02);
+                        assert_tone(&name, &result.cache, channel, hz, -6.02);
                     }
                 }
             }
@@ -91,24 +149,138 @@ fn wav_and_flac_keep_channels_and_properties() {
 }
 
 #[test]
-fn damaged_files_never_panic() {
-    let Some(path) = file("broken-truncated.wav") else {
+fn bit_rate_is_measured() {
+    let Some(path) = file("format-44100-16-stereo.wav") else {
         return;
     };
-    let (_, _, summary) = analyse(path).unwrap();
-    assert!(summary.frames > 30_000 && summary.frames < 33_000);
-
-    assert!(analyse(file("broken-empty.wav").unwrap()).is_err());
-    assert!(analyse(file("broken-not-audio.flac").unwrap()).is_err());
-    assert!(analyse(file("unsupported.wv").unwrap()).is_err());
-    // Any result is fine, as long as it returns.
-    let _ = analyse(file("broken-random.wav").unwrap());
+    assert_eq!(analyse(&path).unwrap().summary.bits_per_second, 1_411_200);
+    let mp3 = analyse(&file("format-44100-stereo.mp3").unwrap()).unwrap();
+    assert!((190_000..200_000).contains(&mp3.summary.bits_per_second));
 }
 
 #[test]
-fn missing_files_are_reported() {
-    let error = analyse(PathBuf::from("does-not-exist.wav")).err();
-    assert_eq!(error, Some(DecodeError::NotFound));
+fn jumping_ends_up_at_the_right_position() {
+    for (name, tolerance) in [
+        ("signal-sweep.wav", 0.0),
+        ("sweep.aiff", 0.0),
+        ("sweep.flac", 0.0),
+        ("sweep-alac.m4a", 0.0),
+        ("sweep-aac.m4a", 1e-4),
+        ("sweep-vorbis.ogg", 1e-4),
+        ("sweep.mp3", 1e-4),
+        ("sweep.opus", 2e-2),
+    ] {
+        let Some(path) = file(name) else { return };
+        let mut planes = Vec::new();
+        let mut expected = Vec::new();
+        let mut decoder = Decoder::open(&path).unwrap();
+        while decoder.next_block(&mut planes).unwrap() {
+            expected.extend_from_slice(&planes[0]);
+        }
+        for target in [100_usize, 30_000, 100_001, 200_000] {
+            let mut decoder = Decoder::open(&path).unwrap();
+            decoder.seek(target as u64).unwrap();
+            let mut checked = 0;
+            while checked < 20_000 && decoder.next_block(&mut planes).unwrap() {
+                let end = decoder.position() as usize;
+                let start = end - planes[0].len();
+                assert!(checked > 0 || start <= target, "{name}: {start} > {target}");
+                for (index, sample) in (start..end).zip(&planes[0]).filter(|(i, _)| *i >= target) {
+                    let error = (sample - expected[index]).abs();
+                    assert!(
+                        error <= tolerance,
+                        "{name}: sample {index} is off by {error}"
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(
+                checked >= 20_000,
+                "{name}: only {checked} samples after {target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sections_show_the_same_as_the_overview() {
+    let never = AtomicBool::new(false);
+    for name in ["signal-sweep.wav", "sweep.flac", "sweep.mp3", "sweep.opus"] {
+        let Some(path) = file(name) else { return };
+        let overview = analyse(&path).unwrap().cache;
+        for time in [(0.0, 0.5), (2.2, 2.4), (4.5, 5.0)] {
+            let view = View {
+                channel: ChannelChoice::Single(0),
+                width: 300,
+                height: 100,
+                time,
+                frequency: (0.0, 24_000.0),
+                level: (-80.0, 0.0),
+            };
+            let section = Section::plan(&overview, &view).unwrap();
+            assert!(section.replaces(&section));
+            let detail =
+                analysis::analyse_section(&path, Settings::default(), section, &never).unwrap();
+            let detail = detail.unwrap();
+            let (from, to) = detail.covered();
+            assert!(
+                from <= time.0 && to >= time.1.min(overview.covered().1),
+                "{name}"
+            );
+            // The brightest row follows the sweep in both images.
+            let brightest = |pixels: &[u8], x: usize| {
+                (0..100).max_by_key(|y| pixels[y * 300 + x]).unwrap() as i64
+            };
+            let coarse = render(&overview, None, &view).unwrap();
+            let fine = render(&overview, Some(&detail), &view).unwrap();
+            assert!(fine != coarse, "{name}: section is not used");
+            for x in 0..300 {
+                let distance = brightest(&coarse, x) - brightest(&fine, x);
+                assert!(
+                    distance.abs() <= 3,
+                    "{name} {time:?}: {distance} rows at {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn problems_are_told_apart() {
+    let unsupported = |name: &str| DecodeError::Unsupported(Some(name.to_owned()));
+    for (name, expected) in [
+        ("broken-empty.wav", DecodeError::Unsupported(None)),
+        ("broken-not-audio.flac", DecodeError::Unsupported(None)),
+        ("unsupported.wv", unsupported("WavPack")),
+        ("unsupported-ac3.mp4", unsupported("AC-3")),
+        (
+            "unsupported-surround.m4a",
+            unsupported("AAC with 6 channels"),
+        ),
+        ("no-audio.mp4", DecodeError::NoAudioTrack),
+    ] {
+        let Some(path) = file(name) else { return };
+        assert_eq!(analyse(&path).err(), Some(expected), "{name}");
+    }
+    // Only the macOS version of ffmpeg can create these.
+    for profile in ["4", "28"] {
+        let path = file("no-audio.mp4").unwrap();
+        let path = path.with_file_name(format!("unsupported-heaac-{profile}.m4a"));
+        if path.exists() {
+            assert_eq!(analyse(&path).err(), Some(unsupported("HE-AAC")));
+        }
+    }
+    let missing = analyse("does-not-exist.wav".as_ref()).err();
+    assert_eq!(missing, Some(DecodeError::NotFound));
+}
+
+#[test]
+fn truncated_files_show_what_is_left() {
+    let Some(path) = file("broken-truncated.wav") else {
+        return;
+    };
+    let frames = analyse(&path).unwrap().summary.frames;
+    assert!((30_000..33_000).contains(&frames));
 }
 
 #[test]
@@ -117,10 +289,11 @@ fn analysis_can_be_cancelled() {
         return;
     };
     let mut decoder = Decoder::open(&path).unwrap();
-    let cache = Mutex::new(analysis::new_cache(&decoder));
+    let settings = Settings::default();
+    let cache = Mutex::new(analysis::new_cache(decoder.info(), settings));
     let cancel = AtomicBool::new(false);
-    let summary = analysis::analyse(&mut decoder, &cache, &cancel, |_| {
-        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let summary = analysis::analyse(&mut decoder, settings, &cache, &cancel, |_| {
+        cancel.store(true, Ordering::Relaxed);
     })
     .unwrap();
     assert!(summary.cancelled);

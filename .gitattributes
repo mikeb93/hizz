@@ -1,0 +1,2 @@
+# Reference images are compared byte by byte.
+*.pgm binary
