@@ -82,7 +82,7 @@
         analysed = event.seconds;
         skippedPackets = event.skippedPackets;
         finished = true;
-        if (import.meta.env.VITE_BENCH) void runBenchmark(file);
+        if (import.meta.env.MODE === 'benchmark') void runBenchmark(file);
         break;
       case 'failed':
         file = null;

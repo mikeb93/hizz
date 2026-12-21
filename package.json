@@ -12,7 +12,9 @@
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && eslint . --max-warnings 0",
     "test": "vitest run",
-    "testdata": "node testdata/generate.mjs"
+    "testdata": "node testdata/generate.mjs",
+    "build:benchmark": "tauri build --no-bundle --features bench --config src-tauri/tauri.bench.conf.json",
+    "build:sandboxed": "sh scripts/build-sandboxed.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
