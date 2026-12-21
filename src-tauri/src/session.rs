@@ -28,6 +28,11 @@ pub enum Event {
     Dragging {
         active: bool,
     },
+    /// The user chose an entry of the menu bar.
+    #[cfg(target_os = "macos")]
+    Menu {
+        item: String,
+    },
     Opened {
         id: u32,
         /// Stays the same when a file is analysed again with other settings.

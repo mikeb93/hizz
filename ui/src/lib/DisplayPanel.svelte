@@ -2,6 +2,7 @@
 <script lang="ts">
   import { DEFAULT_SETTINGS, FFT_SIZES, type Settings } from './backend';
   import { COLORMAPS, gradient } from './colormaps';
+  import Help from './Help.svelte';
   import { channelText, localise, WINDOW_NAMES, type Texts } from './texts';
 
   interface Props {
@@ -9,14 +10,30 @@
     /** The visible channels, `null` for the average. */
     channel: 'all' | 'average' | number;
     channelCount: number;
+    /** Samples per second, or `null` without a file. */
+    sampleRate: number | null;
     /** Name of the modifier key on this system. */
     modifier: string;
     texts: Texts;
     onchange: (change: Partial<Settings>) => void;
     onchannel: (channel: 'all' | 'average' | number) => void;
+    onlicenses: () => void;
   }
 
-  const { settings, channel, channelCount, modifier, texts, onchange, onchannel }: Props = $props();
+  const {
+    settings,
+    channel,
+    channelCount,
+    sampleRate,
+    modifier,
+    texts,
+    onchange,
+    onchannel,
+    onlicenses,
+  }: Props = $props();
+
+  const rounded = (value: number) =>
+    localise(value < 100 ? value.toFixed(1) : value.toFixed(0), texts);
 
   function chooseChannel(value: string) {
     onchannel(value === 'all' || value === 'average' ? value : Number(value));
@@ -31,27 +48,48 @@
 
 <section aria-labelledby="analysis-title">
   <h2 id="analysis-title">{texts.analysis}</h2>
-  <label>
-    {texts.fftSize}
-    <select
-      value={settings.fftSize}
-      onchange={(event) => onchange({ fftSize: Number(event.currentTarget.value) })}
-    >
-      {#each FFT_SIZES as size (size)}<option value={size}>{size}</option>{/each}
-    </select>
-  </label>
-  <label>
-    {texts.window}
-    <select
-      value={settings.window}
-      onchange={(event) =>
-        onchange({ window: event.currentTarget.value as Settings['window'] })}
-    >
-      {#each Object.entries(WINDOW_NAMES) as [value, name] (value)}
-        <option {value}>{name}</option>
+  <Help label={texts.fftSize} control="fft-size" question={texts.fftHelp}>
+    {#snippet row()}
+      <select
+        id="fft-size"
+        value={settings.fftSize}
+        onchange={(event) => onchange({ fftSize: Number(event.currentTarget.value) })}
+      >
+        {#each FFT_SIZES as size (size)}<option value={size}>{size}</option>{/each}
+      </select>
+    {/snippet}
+    <p>{texts.fftMeaning}</p>
+    <p>{texts.fftChoice}</p>
+    {#if sampleRate}
+      <p>
+        {texts.fftNow(
+          rounded((settings.fftSize / sampleRate) * 1000),
+          rounded(sampleRate / settings.fftSize),
+        )}
+      </p>
+    {/if}
+  </Help>
+  <Help label={texts.window} control="window" question={texts.windowHelp}>
+    {#snippet row()}
+      <select
+        id="window"
+        value={settings.window}
+        onchange={(event) =>
+          onchange({ window: event.currentTarget.value as Settings['window'] })}
+      >
+        {#each Object.entries(WINDOW_NAMES) as [value, name] (value)}
+          <option {value}>{name}</option>
+        {/each}
+      </select>
+    {/snippet}
+    <p>{texts.windowMeaning}</p>
+    <dl>
+      {#each texts.windowChoices as [name, meaning] (name)}
+        <dt>{name}</dt>
+        <dd>{meaning}</dd>
       {/each}
-    </select>
-  </label>
+    </dl>
+  </Help>
   {#if channelCount !== 1}
     <label>
       {texts.channel}
@@ -152,6 +190,7 @@
     </dl>
     <p>{texts.mouseHelp}</p>
   </details>
+  <button type="button" onclick={onlicenses}>{texts.licenses}</button>
 </section>
 
 <style>

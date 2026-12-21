@@ -106,12 +106,33 @@ export async function drawImage(content: ImageContent, size: ImageSize) {
       context.fillRect(left + px(6), y + px(6), context.measureText(name).width + px(10), px(18));
       write(name, left + px(11), y + px(15.5), { colour: '#fff' });
     }
+    const place = (point: Reading) => ({
+      pointX: left + ((point.time - view.time[0]) / (view.time[1] - view.time[0])) * width,
+      pointY: y + (1 - frequencyPosition(point.frequency, view.frequency, view.scale)) * height,
+    });
+    const [from, to] = content.points;
+    if (from?.channel === channel && to?.channel === channel) {
+      const [start, end] = [place(from), place(to)];
+      context.save();
+      context.beginPath();
+      context.rect(left, y, width, height);
+      context.clip();
+      context.beginPath();
+      context.moveTo(start.pointX, start.pointY);
+      context.lineTo(end.pointX, end.pointY);
+      context.lineWidth = 3 * size.scale;
+      context.strokeStyle = 'rgb(0 0 0 / 0.6)';
+      context.stroke();
+      context.setLineDash([5 * size.scale, 4 * size.scale]);
+      context.lineWidth = 1.5 * size.scale;
+      context.strokeStyle = colours.marker;
+      context.stroke();
+      context.restore();
+    }
     for (const [number, point] of content.points.entries()) {
       if (point.channel !== channel) continue;
       if (!contains(view.time, point.time) || !contains(view.frequency, point.frequency)) continue;
-      const pointX = left + ((point.time - view.time[0]) / (view.time[1] - view.time[0])) * width;
-      const pointY =
-        y + (1 - frequencyPosition(point.frequency, view.frequency, view.scale)) * height;
+      const { pointX, pointY } = place(point);
       for (const [line, colour] of [
         [4, '#000'],
         [2, colours.marker],

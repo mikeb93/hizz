@@ -121,11 +121,17 @@
     const request = requestFor(file.id, place.channel, view, columns, rows);
     const column = Math.floor((x(place.time) / 100) * columns);
     const row = Math.floor((y(place.frequency) / 100) * rows);
-    return probePoint(
-      request,
-      Math.min(columns - 1, Math.max(0, column)),
-      Math.min(rows - 1, Math.max(0, row)),
+    // On a sharp screen the pointer covers several rows and cannot reach each of them. The
+    // loudest one counts, otherwise thin lines could be seen but not measured.
+    const covered = Array.from({ length: Math.max(1, Math.round(devicePixelRatio)) }, (_, index) =>
+      probePoint(
+        request,
+        Math.min(columns - 1, Math.max(0, column)),
+        Math.min(rows - 1, Math.max(0, row + index)),
+      ),
     );
+    const levels = (await Promise.all(covered)).filter((level) => level !== null);
+    return levels.length > 0 ? Math.max(...levels) : null;
   }
 
   const updateReading = latestOnly(async () => {
@@ -240,6 +246,11 @@
     grabbing = false;
   }
 
+  /** Zooms the time axis around the crosshair, for the menu bar. */
+  export function zoom(factor: number) {
+    zoomTime(factor, anchor().across);
+  }
+
   /** Position of the crosshair in the view, or its centre. */
   function anchor() {
     if (!cursor || !contains([0, 100], x(cursor.time))) return { across: 0.5, up: 0.5 };
@@ -337,6 +348,19 @@
           <div class="line horizontal" style:top="{y(cursor.frequency)}%"></div>
         {/if}
       {/if}
+      {#if points[0]?.channel === channel && points[1]?.channel === channel}
+        <svg aria-hidden="true">
+          {#each ['back', 'front'] as layer (layer)}
+            <line
+              class={layer}
+              x1="{x(points[0].time)}%"
+              y1="{y(points[0].frequency)}%"
+              x2="{x(points[1].time)}%"
+              y2="{y(points[1].frequency)}%"
+            />
+          {/each}
+        </svg>
+      {/if}
       {#each points as point, index (index)}
         {#if isVisible(point, channel)}
           <div class="point" style:left="{x(point.time)}%" style:top="{y(point.frequency)}%">
@@ -432,6 +456,28 @@
     right: 0;
     left: 0;
     height: 1px;
+  }
+
+  /* Shows that both points belong together. */
+  svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  line {
+    stroke: var(--marker);
+    stroke-dasharray: 5 4;
+    stroke-width: 1.5;
+  }
+
+  line.back {
+    stroke: rgb(0 0 0 / 0.6);
+    stroke-dasharray: none;
+    stroke-width: 3;
   }
 
   .point {

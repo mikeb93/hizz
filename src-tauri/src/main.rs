@@ -2,8 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+#[cfg(target_os = "macos")]
+mod menu;
 mod session;
 mod settings;
+mod storage;
+#[cfg(variant = "direct")]
+mod support;
 
 use std::path::PathBuf;
 
@@ -26,7 +31,16 @@ fn theme_override() -> Option<Theme> {
 }
 
 fn main() {
-    let result = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .enable_macos_default_menu(false)
+        .manage(menu::FileItems::default())
+        .on_menu_event(|app, event| {
+            let item = event.id().0.clone();
+            app.state::<Session>().send(Event::Menu { item });
+        });
+    let result = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
         .manage(commands::SystemClipboard::default())
@@ -40,6 +54,14 @@ fn main() {
             commands::probe_point,
             commands::save_image,
             commands::copy_image,
+            #[cfg(target_os = "macos")]
+            commands::update_menu,
+            #[cfg(variant = "direct")]
+            support::count_file,
+            #[cfg(variant = "direct")]
+            support::silence_support,
+            #[cfg(variant = "direct")]
+            support::open_support_page,
             #[cfg(feature = "self-test")]
             commands::finish_test,
         ])
@@ -79,6 +101,10 @@ fn main() {
                 app.state::<Session>().change_settings(analysis);
             }
             app.manage(store);
+            #[cfg(variant = "direct")]
+            app.manage(support::Support::load(folder.join("support.json")));
+            #[cfg(target_os = "macos")]
+            menu::show(app.handle(), settings.language)?;
             let theme = theme_override().or(commands::theme_of(settings.theme));
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(title)
@@ -96,10 +122,25 @@ fn main() {
             app.state::<Session>().open(paths);
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(error) = result {
-        eprintln!("failed to start application: {error}");
-        std::process::exit(1);
+    match result {
+        Ok(app) => app.run(|app, event| {
+            // Finder passes files in an event, the other systems as arguments.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths = urls.iter().filter_map(|url| url.to_file_path().ok());
+                app.state::<Session>().open(paths.collect());
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        }),
+        Err(error) => {
+            eprintln!("failed to start application: {error}");
+            std::process::exit(1);
+        }
     }
 }

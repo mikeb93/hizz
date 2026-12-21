@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/file-types.nsh",
+        "languages": ["English", "German"]
+      }
+    }
+  }
+}

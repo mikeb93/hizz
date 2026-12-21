@@ -63,6 +63,7 @@ export interface OpenedFile {
 
 export type BackendEvent =
   | { type: 'dragging'; active: boolean }
+  | { type: 'menu'; item: string }
   | ({ type: 'opened' } & OpenedFile)
   | { type: 'progress'; id: number; seconds: number }
   | {
@@ -113,6 +114,11 @@ export function chooseFile(): Promise<void> {
 /** What the UI needs before it can show anything. */
 export function start(): Promise<{ settings: Settings; systemLanguage: string | null }> {
   return invoke('start');
+}
+
+/** Tells the menu bar of macOS whether a file is open. */
+export function updateMenu(hasFile: boolean): Promise<void> {
+  return invoke('update_menu', { hasFile });
 }
 
 export function quit(): Promise<void> {

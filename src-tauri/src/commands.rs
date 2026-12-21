@@ -5,6 +5,8 @@ use std::sync::{Mutex, PoisonError};
 use arboard::{Clipboard, ImageData};
 use engine::render::{ChannelChoice, View};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::{AppHandle, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -54,6 +56,13 @@ pub fn start(store: State<'_, Store>) -> Start {
     }
 }
 
+/// Tells the menu bar whether a file is open.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn update_menu(items: State<'_, crate::menu::FileItems>, has_file: bool) {
+    items.enable(has_file);
+}
+
 #[tauri::command]
 pub fn quit(app: AppHandle) {
     app.exit(0);
@@ -74,6 +83,10 @@ pub fn save_settings(
     if settings.theme != store.get().theme {
         // Without an own theme the window follows the system.
         let _ = window.set_theme(theme_of(settings.theme));
+    }
+    #[cfg(target_os = "macos")]
+    if settings.language != store.get().language {
+        let _ = crate::menu::show(window.app_handle(), settings.language);
     }
     store.set(settings).map_err(|_| "settings not stored")
 }
@@ -221,4 +234,35 @@ pub fn copy_image(
 pub fn finish_test(app: AppHandle, report: String, success: bool) {
     println!("{report}");
     app.exit(i32::from(!success));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// The systems need the list of file types in their own formats.
+    #[test]
+    fn open_with_offers_the_same_types_on_all_systems() {
+        let expected: BTreeSet<&str> = EXTENSIONS.iter().copied().collect();
+        for config in [
+            include_str!("../tauri.macos.conf.json"),
+            include_str!("../tauri.linux.conf.json"),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(config).unwrap();
+            let associations = config["bundle"]["fileAssociations"].as_array().unwrap();
+            let types: BTreeSet<&str> = associations
+                .iter()
+                .flat_map(|association| association["ext"].as_array().unwrap())
+                .map(|extension| extension.as_str().unwrap())
+                .collect();
+            assert_eq!(types, expected);
+        }
+        let installer: BTreeSet<&str> = include_str!("../windows/file-types.nsh")
+            .lines()
+            .filter_map(|line| line.split("${ACTION} \"").nth(1)?.strip_suffix('"'))
+            .collect();
+        assert_eq!(installer, expected);
+    }
 }

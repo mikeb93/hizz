@@ -1,0 +1,23 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["wav", "wave", "aif", "aiff", "aifc", "flac", "m4a", "m4b", "mp4", "mp3", "ogg", "oga", "opus"],
+        "contentTypes": [
+          "com.microsoft.waveform-audio",
+          "public.aiff-audio",
+          "public.aifc-audio",
+          "org.xiph.flac",
+          "com.apple.m4a-audio",
+          "com.apple.protected-mpeg-4-audio-b",
+          "public.mpeg-4",
+          "public.mp3",
+          "org.xiph.ogg-audio"
+        ],
+        "name": "Audio",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  }
+}

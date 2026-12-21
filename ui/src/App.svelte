@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import {
     chooseFile,
     connect,
@@ -13,13 +13,16 @@
     type Failure,
     type OpenedFile,
     type Settings,
+    updateMenu,
   } from './lib/backend';
   import DisplayPanel from './lib/DisplayPanel.svelte';
   import ExportPanel from './lib/ExportPanel.svelte';
   import { drawImage, FIXED_SIZES, toPixels, toPng, type ImageContent } from './lib/image';
   import LevelScale from './lib/LevelScale.svelte';
+  import Licenses from './lib/Licenses.svelte';
   import Overview from './lib/Overview.svelte';
   import Plot from './lib/Plot.svelte';
+  import Readings from './lib/Readings.svelte';
   import {
     channelText,
     detailsText,
@@ -28,9 +31,11 @@
     localise,
     pickLanguage,
     secondsText,
+    signed,
     textsFor,
     timeText,
     WINDOW_NAMES,
+    type Language,
   } from './lib/texts';
   import type { PlotView, Reading } from './lib/view';
   import { fullFrequency as completeAxis, type Range } from './lib/zoom';
@@ -67,6 +72,15 @@
   let sizeChoice = $state(0);
   let exporting = $state(false);
   let exportMessage = $state.raw<{ text: string; failed: boolean } | null>(null);
+  let showsLicenses = $state(false);
+  let plot = $state<Plot>();
+  /** Only in the version from the website. The store versions do not contain it at all. */
+  let SupportNotice = $state.raw<Component<{ language: Language; file: number | null }> | null>(
+    null,
+  );
+  if (__APP_VARIANT__ === 'direct') {
+    void import('./lib/SupportNotice.svelte').then((module) => (SupportNotice = module.default));
+  }
   let windowWidth = $state(0);
   let windowHeight = $state(0);
   let plotWidth = $state(0);
@@ -124,11 +138,13 @@
   const difference = $derived.by(() => {
     const [a, b] = points;
     if (!a || !b) return null;
+    const time = b.time - a.time;
+    const frequency = b.frequency - a.frequency;
     const level = a.level === null || b.level === null ? null : b.level - a.level;
     return [
-      secondsText(b.time - a.time, secondsPerPixel, texts),
-      frequencyText(b.frequency - a.frequency, hertzPerPixel, texts),
-      level === null ? '–' : `${localise(level.toFixed(1), texts)} dB`,
+      signed(secondsText(time, secondsPerPixel, texts), time),
+      signed(frequencyText(frequency, hertzPerPixel, texts), frequency),
+      level === null ? '–' : signed(`${localise(level.toFixed(1), texts)} dB`, level),
     ];
   });
   const pointName = (index: number) => texts.point(index === 0 ? 'A' : 'B');
@@ -138,6 +154,9 @@
       case 'dragging':
         dragging = event.active;
         break;
+      case 'menu':
+        chooseMenuItem(event.item);
+        break;
       case 'opened':
         if (event.file !== file?.file) {
           showAll();
@@ -145,6 +164,7 @@
           cursor = null;
           points = [];
         }
+        showsLicenses = false;
         // The empty window stays calm, the options appear with the first file.
         if (!file && panel === null && settings.sidebar) panel = 'display';
         file = event;
@@ -176,6 +196,7 @@
       case 'failed':
         file = null;
         failure = event;
+        showsLicenses = false;
         break;
     }
   }
@@ -205,7 +226,9 @@
   }
 
   function togglePanel(name: 'display' | 'export') {
-    panel = panel === name ? null : name;
+    // The licences cover the panels, so the first click only brings them back.
+    if (!showsLicenses || panel !== name) panel = panel === name ? null : name;
+    showsLicenses = false;
     exportMessage = null;
     // Export is only needed for a moment, so it does not count as the user's preference.
     if (name === 'display') change({ sidebar: panel === 'display' });
@@ -298,14 +321,35 @@
       () => texts.copyFailed,
     );
 
+  /** Entries of the menu bar, see src-tauri/src/menu.rs. */
+  function chooseMenuItem(item: string) {
+    if (item === 'open') void chooseFile();
+    else if (item === 'settings') togglePanel('display');
+    else if (item === 'licenses') showsLicenses = true;
+    else if (!file) return;
+    else if (item === 'export') togglePanel('export');
+    else if (item === 'zoomIn') plot?.zoom(0.8);
+    else if (item === 'zoomOut') plot?.zoom(1.25);
+    else if (item === 'showAll') showAll();
+  }
+
+  $effect(() => {
+    if (isMac && started) updateMenu(file !== null).catch((error: unknown) => console.error(error));
+  });
+
   function onkeydown(event: KeyboardEvent) {
     if (!(isMac ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
     const key = event.key.toLowerCase();
-    if (key === 'o') void chooseFile();
-    else if (key === 'e' && file) togglePanel('export');
-    else if (key === ',') togglePanel('display');
-    // On macOS the system menu takes care of it.
-    else if (key === 'q' && !isMac) void quit();
+    if (key === '+') chooseMenuItem('zoomIn');
+    // On macOS the menu bar takes care of all others.
+    else if (isMac) return;
+    else if (key === 'o') chooseMenuItem('open');
+    else if (key === 'e') chooseMenuItem('export');
+    else if (key === ',') chooseMenuItem('settings');
+    else if (key === '=') chooseMenuItem('zoomIn');
+    else if (key === '-') chooseMenuItem('zoomOut');
+    else if (key === '0') chooseMenuItem('showAll');
+    else if (key === 'q') void quit();
     else return;
     event.preventDefault();
   }
@@ -378,7 +422,9 @@
     </header>
 
     <div class="middle">
-      {#if file}
+      {#if showsLicenses}
+        <Licenses {texts} onclose={() => (showsLicenses = false)} />
+      {:else if file}
         <main class={{ zoomed: timeZoom || frequencyZoom }}>
           {#if timeZoom || frequencyZoom}
             <div class="overview">
@@ -395,6 +441,7 @@
             <button type="button" class="show-all" onclick={showAll}>{texts.showAll}</button>
           {/if}
           <Plot
+            bind:this={plot}
             {file}
             {channels}
             {view}
@@ -449,7 +496,7 @@
         </main>
       {/if}
 
-      {#if panel}
+      {#if panel && !showsLicenses}
         <aside id="panel" aria-label={panel === 'display' ? texts.display : texts.exportTitle}>
           {#if panel === 'export' && file}
             <ExportPanel
@@ -468,53 +515,37 @@
               {settings}
               channel={channelChoice}
               channelCount={file?.channels ?? 0}
+              sampleRate={file?.sampleRate ?? null}
               modifier={isMac ? '⌘' : 'Ctrl'}
               {texts}
               onchange={change}
               onchannel={chooseChannel}
+              onlicenses={() => (showsLicenses = true)}
             />
           {/if}
         </aside>
       {/if}
     </div>
 
-    {#if file}
+    {#if SupportNotice}
+      <SupportNotice {language} file={finished && file ? file.file : null} />
+    {/if}
+    {#if file && !showsLicenses}
       <footer>
-        {#if cursor || points.length > 0}
-          <dl>
-            <div>
-              <dt>{texts.pointer}</dt>
-              <dd>
-                {#each cursor ? describe(cursor) : ['–'] as value, index (index)}
-                  <span>{value}</span>
-                {/each}
-              </dd>
-            </div>
-            {#each points as point, index (index)}
-              <div>
-                <dt>{pointName(index)}</dt>
-                <dd>
-                  {#each describe(point) as value, index (index)}<span>{value}</span>{/each}
-                </dd>
-              </div>
-            {/each}
-            {#if difference}
-              <div>
-                <dt>{texts.difference}</dt>
-                <dd>
-                  {#each difference as value, index (index)}<span>{value}</span>{/each}
-                </dd>
-              </div>
-            {/if}
-          </dl>
-          {#if points.length > 0}
-            <button type="button" aria-label={texts.removePoints} onclick={() => (points = [])}>
-              {texts.remove}
-            </button>
+        <div class="readings">
+          {#if cursor || points.length > 0}
+            <Readings
+              pointer={cursor && describe(cursor)}
+              points={points.map(describe)}
+              {difference}
+              {texts}
+              onclear={() => (points = [])}
+            />
+          {:else}
+            <p>{texts.hint}</p>
           {/if}
-        {:else}
-          <p>{texts.hint}</p>
-        {/if}
+          <p>{texts.nextClick[points.length]}</p>
+        </div>
         <div class="state">
           <div role="status">
             {#if file.ignoredFiles > 0}<p>{texts.onlyFirst(file.ignoredFiles + 1)}</p>{/if}
@@ -755,42 +786,11 @@
     border-top: 1px solid var(--line);
   }
 
-  footer dl {
+  .readings {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 0;
-  }
-
-  footer dl div {
-    padding-right: 14px;
-    margin-right: 14px;
-    border-right: 1px solid var(--line);
-  }
-
-  footer dl div:last-child {
-    margin-right: 0;
-    border-right: 0;
-  }
-
-  dt {
-    font-size: 12px;
-  }
-
-  footer dd {
-    display: flex;
-    gap: 12px;
-    color: var(--text);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  /* Wide enough for most values, so the next block does not move all the time. */
-  footer dd span:nth-child(-n + 2) {
-    min-width: 58px;
-  }
-
-  footer dd span:nth-child(3) {
-    min-width: 78px;
+    align-items: center;
+    gap: 4px 16px;
   }
 
   .state {

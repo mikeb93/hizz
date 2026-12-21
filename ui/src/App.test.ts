@@ -265,10 +265,12 @@ test('keeps two points and shows their difference', async () => {
     await fireEvent.pointerUp(plot(), at);
     await waitFor(() => expect(readings()).toHaveLength(count));
   };
+  expect(screen.getByText('A click sets point A.')).toBeTruthy();
   await click(100, 0, 2);
+  expect(screen.getByText(/sets point B/)).toBeTruthy();
   await click(200, 0, 4);
   expect(readings()[1]).toBe('0:40.0 22.05 kHz −12.3 dBFS');
-  expect(readings()[3]).toBe('40.0 s 0 Hz 0.0 dB');
+  expect(readings()[3]).toBe('+40.0 s 0 Hz 0.0 dB');
   // The third point starts again.
   await click(300, 0, 2);
   await fireEvent.click(screen.getByRole('button', { name: 'Remove points' }));
@@ -296,6 +298,52 @@ test('uses the usual shortcuts', async () => {
   expect(callsOf('choose_file')).toHaveLength(1);
   await fireEvent.keyDown(window, { key: 'q', ctrlKey: true });
   expect(callsOf('quit')).toHaveLength(1);
+});
+
+test('follows the menu bar', async () => {
+  await start();
+  const choose = (item: string) => send({ type: 'menu', item });
+  // Without a file these do nothing.
+  for (const item of ['export', 'zoomIn', 'showAll']) await choose(item);
+  expect(document.querySelector('aside')).toBeNull();
+  await choose('open');
+  expect(callsOf('choose_file')).toHaveLength(1);
+
+  await send(opened);
+  await send(finished);
+  await choose('zoomIn');
+  await waitFor(() => expect(lastView()?.time).toEqual([20, 180]));
+  await choose('showAll');
+  await waitFor(() => expect(lastView()?.time).toEqual([0, 200]));
+  await choose('export');
+  expect(screen.getByRole('button', { name: 'Save image…' })).toBeTruthy();
+  await choose('settings');
+  expect(screen.getByLabelText('FFT size')).toBeTruthy();
+});
+
+test('explains FFT size and window', async () => {
+  await start(opened);
+  const button = screen.getByRole('button', { name: 'What does the FFT size do?' });
+  expect(button.ariaExpanded ?? button.getAttribute('aria-expanded')).toBe('false');
+  const text = document.getElementById(button.getAttribute('aria-controls') ?? '');
+  expect(text?.hidden).toBe(true);
+  await fireEvent.click(button);
+  expect(text?.hidden).toBe(false);
+  // 4096 samples at 44.1 kHz.
+  expect(text?.textContent).toContain('lasts 92.9\u00a0ms, and frequencies are 10.8\u00a0Hz apart');
+  await fireEvent.click(screen.getByRole('button', { name: 'What does the window do?' }));
+  expect(screen.getByText('Blackman-Harris', { selector: 'dt' })).toBeTruthy();
+});
+
+test('shows the licences of all packages', async () => {
+  await start(opened, finished);
+  await fireEvent.click(screen.getByRole('button', { name: 'Open source licences' }));
+  const symphonia = await screen.findByText('symphonia', {}, { timeout: 5000 });
+  const details = symphonia.closest('details') as HTMLDetailsElement;
+  details.open = true;
+  await waitFor(() => expect(details.textContent).toContain('Mozilla Public License'));
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  expect(plot()).toBeTruthy();
 });
 
 test('exports exactly the current view', async () => {

@@ -10,6 +10,8 @@ use engine::render::FrequencyScale;
 use engine::stft::Window;
 use serde::{Deserialize, Serialize};
 
+use crate::storage;
+
 /// Limits of the level range in dBFS.
 const LEVEL_LIMITS: (f32, f32) = (-160.0, 0.0);
 
@@ -179,13 +181,7 @@ impl Store {
             return Ok(());
         }
         *current = settings;
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        // Replacing the file in one step never leaves a half-written one behind.
-        let draft = self.path.with_extension("tmp");
-        fs::write(&draft, serde_json::to_vec_pretty(&*current)?)?;
-        fs::rename(draft, &self.path)
+        storage::write_json(&self.path, &*current)
     }
 }
 

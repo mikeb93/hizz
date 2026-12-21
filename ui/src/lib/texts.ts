@@ -17,6 +17,21 @@ const en = {
   fftSize: 'FFT size',
   window: 'Window',
   channel: 'Channel',
+  fftHelp: 'What does the FFT size do?',
+  fftMeaning:
+    'The FFT cuts the sound into short blocks and measures how strong each frequency is in them. The size is the length of a block in samples.',
+  fftChoice:
+    'Large: frequencies are separated more finely, but moments blur. Small: moments are sharp, but frequencies blur. 4096 suits most files.',
+  fftNow: (milliseconds: string, hertz: string) =>
+    `Now a block lasts ${milliseconds}\u00a0ms, and frequencies are ${hertz}\u00a0Hz apart.`,
+  windowHelp: 'What does the window do?',
+  windowMeaning:
+    'Each block is faded in and out before it is measured. Otherwise a tone would smear across all frequencies. The window is the shape of this fade. The method is always the FFT.',
+  windowChoices: [
+    ['Hann', 'Good for almost everything. Smearing drops quickly with distance.'],
+    ['Hamming', 'Less smearing right next to a tone, but more of it further away.'],
+    ['Blackman-Harris', 'Hardly any smearing, so very quiet tones show up next to loud ones. In return, lines are about twice as thick.'],
+  ] as [string, string][],
   allChannels: 'All',
   average: 'Average',
   view: 'View',
@@ -49,11 +64,18 @@ const en = {
   showAll: 'Show all',
 
   pointer: 'Pointer',
+  time: 'Time',
+  level: 'Level',
   point: (letter: string) => `Point ${letter}`,
-  difference: 'Difference B − A',
+  difference: 'From A to B',
   removePoints: 'Remove points',
   remove: 'Remove',
-  hint: 'Point at the image to measure, click to keep a reading.',
+  hint: 'Point at the image to measure.',
+  nextClick: [
+    'A click sets point A.',
+    'The next click sets point B and compares both.',
+    'The next click starts a new measurement.',
+  ],
   analysing: 'Analysing',
   damagedParts: 'Damaged parts are missing or shown as silence.',
   onlyFirst: (count: number) => `Only the first of ${count} files was opened.`,
@@ -69,6 +91,12 @@ const en = {
   saveFailed: 'The image could not be saved. Choose another folder and try again.',
   copyFailed: 'The image could not be copied. Try saving it instead.',
   exportWaits: 'Export is available as soon as the analysis is finished.',
+
+  licenses: 'Open source licences',
+  licensesIntro: 'The app contains the following software. Many thanks to everyone who works on it.',
+  licensesFailed: 'The licences could not be loaded.',
+  sourceCode: 'Source code:',
+  back: 'Back',
 
   shortcuts: 'Keyboard',
   shortcutList: (key: string): [string, string][] => [
@@ -115,6 +143,21 @@ const de: Texts = {
   fftSize: 'FFT-Größe',
   window: 'Fenster',
   channel: 'Kanal',
+  fftHelp: 'Was bewirkt die FFT-Größe?',
+  fftMeaning:
+    'Die FFT zerlegt den Ton in kurze Blöcke und misst, wie stark jede Frequenz darin ist. Die Größe ist die Länge eines Blocks in Abtastwerten.',
+  fftChoice:
+    'Groß: Frequenzen werden feiner getrennt, dafür verschwimmen Zeitpunkte. Klein: Zeitpunkte sind scharf, dafür verschwimmen Frequenzen. 4096 passt für die meisten Dateien.',
+  fftNow: (milliseconds, hertz) =>
+    `Jetzt dauert ein Block ${milliseconds}\u00a0ms, und die Frequenzen liegen ${hertz}\u00a0Hz auseinander.`,
+  windowHelp: 'Was bewirkt das Fenster?',
+  windowMeaning:
+    'Jeder Block wird vor dem Messen ein- und ausgeblendet. Sonst würde ein Ton über alle Frequenzen verschmieren. Das Fenster ist die Form dieser Blende. Die Methode ist immer die FFT.',
+  windowChoices: [
+    ['Hann', 'Gut für fast alles. Das Verschmieren nimmt mit dem Abstand schnell ab.'],
+    ['Hamming', 'Weniger Verschmieren direkt neben einem Ton, dafür mehr in größerem Abstand.'],
+    ['Blackman-Harris', 'Kaum Verschmieren, daher werden sehr leise Töne neben lauten sichtbar. Dafür sind Linien etwa doppelt so dick.'],
+  ],
   allChannels: 'Alle',
   average: 'Mittelwert',
   view: 'Ansicht',
@@ -147,11 +190,18 @@ const de: Texts = {
   showAll: 'Alles zeigen',
 
   pointer: 'Zeiger',
+  time: 'Zeit',
+  level: 'Pegel',
   point: (letter) => `Punkt ${letter}`,
-  difference: 'Differenz B − A',
+  difference: 'Von A nach B',
   removePoints: 'Punkte entfernen',
   remove: 'Entfernen',
-  hint: 'Zum Messen auf das Bild zeigen, zum Festhalten klicken.',
+  hint: 'Zum Messen auf das Bild zeigen.',
+  nextClick: [
+    'Ein Klick setzt Punkt A.',
+    'Der nächste Klick setzt Punkt B und vergleicht beide.',
+    'Der nächste Klick beginnt eine neue Messung.',
+  ],
   analysing: 'Analyse läuft',
   damagedParts: 'Beschädigte Stellen fehlen oder erscheinen als Stille.',
   onlyFirst: (count) => `Nur die erste von ${count} Dateien wurde geöffnet.`,
@@ -167,6 +217,12 @@ const de: Texts = {
   saveFailed: 'Das Bild konnte nicht gespeichert werden. Wähle einen anderen Ordner und versuche es erneut.',
   copyFailed: 'Das Bild konnte nicht kopiert werden. Speichere es stattdessen.',
   exportWaits: 'Der Export ist möglich, sobald die Analyse fertig ist.',
+
+  licenses: 'Open-Source-Lizenzen',
+  licensesIntro: 'Die App enthält die folgende Software. Vielen Dank an alle, die daran arbeiten.',
+  licensesFailed: 'Die Lizenzen konnten nicht geladen werden.',
+  sourceCode: 'Quellcode:',
+  back: 'Zurück',
 
   shortcuts: 'Tastatur',
   shortcutList: (key) => [
@@ -223,6 +279,11 @@ export function levelText(level: number | null, texts: Texts): string {
   if (level === null) return '–';
   // The engine does not distinguish anything quieter.
   return level <= -160 ? '< −160 dBFS' : `${localise(level.toFixed(1), texts)} dBFS`;
+}
+
+/** Puts a plus sign in front of differences that are above zero. */
+export function signed(text: string, value: number): string {
+  return value > 0 ? `+${text}` : text;
 }
 
 /** `step` is what one pixel stands for, so no digits without meaning appear. */

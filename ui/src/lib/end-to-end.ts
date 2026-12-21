@@ -58,8 +58,8 @@ function wheel(deltaY: number, shiftKey: boolean) {
   find('.plot').dispatchEvent(new WheelEvent('wheel', init));
 }
 
-function press(key: string) {
-  find('.plot').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+function press(key: string, target: EventTarget = find('.plot')) {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 }
 
 /** Row with the brightest colour in the middle column, 0 to 1 from the lower edge. */
@@ -143,7 +143,7 @@ const steps: [string, () => Promise<void>][] = [
         await until('point', () => document.querySelectorAll('.point').length === channel + 1);
       }
       await until('difference', () => find('footer dl').children.length === 4);
-      if (!/−?[01][.,]\d dB(?!F)/.test(footer())) throw new Error(`difference: ${footer()}`);
+      if (!/[+−]?[01][.,]\d dB(?!F)/.test(footer())) throw new Error(`difference: ${footer()}`);
     },
   ],
   [
@@ -213,6 +213,15 @@ const steps: [string, () => Promise<void>][] = [
       await until('other position', () => {
         return Math.abs(brightest(find('.channel canvas')) - expected) < 0.02;
       });
+    },
+  ],
+  [
+    'licences: the notices of all packages are part of the app',
+    async () => {
+      find('aside section:last-child > button').click();
+      await until('list', () => document.querySelectorAll('main li').length > 150);
+      press('Escape', window);
+      await until('spectrogram', () => document.querySelector('.channel canvas'));
     },
   ],
   [
