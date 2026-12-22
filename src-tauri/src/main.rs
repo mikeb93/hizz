@@ -9,6 +9,10 @@ mod settings;
 mod storage;
 #[cfg(variant = "direct")]
 mod support;
+#[cfg(variant = "direct")]
+mod updates;
+#[cfg(variant = "direct")]
+mod website;
 
 use std::path::PathBuf;
 
@@ -40,6 +44,8 @@ fn main() {
             let item = event.id().0.clone();
             app.state::<Session>().send(Event::Menu { item });
         });
+    #[cfg(variant = "direct")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let result = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
@@ -61,9 +67,19 @@ fn main() {
             #[cfg(variant = "direct")]
             support::silence_support,
             #[cfg(variant = "direct")]
-            support::open_support_page,
+            website::open_download_page,
+            #[cfg(variant = "direct")]
+            updates::update_options,
+            #[cfg(variant = "direct")]
+            updates::set_automatic_updates,
+            #[cfg(variant = "direct")]
+            updates::look_for_update,
+            #[cfg(all(variant = "direct", not(target_os = "linux")))]
+            updates::install_update,
             #[cfg(feature = "self-test")]
             commands::finish_test,
+            #[cfg(feature = "self-test")]
+            commands::test_plan,
         ])
         .on_window_event(|window, event| {
             let session = window.state::<Session>();
@@ -91,7 +107,10 @@ fn main() {
                 .unwrap_or_else(|| app.package_info().name.clone());
             let folder = if cfg!(feature = "self-test") {
                 // Tests start with the defaults and leave the user's settings alone.
-                std::env::temp_dir().join(format!("self-test-{}", std::process::id()))
+                std::env::var_os("SELF_TEST_FOLDER").map_or_else(
+                    || std::env::temp_dir().join(format!("self-test-{}", std::process::id())),
+                    PathBuf::from,
+                )
             } else {
                 app.path().app_config_dir()?
             };
@@ -103,6 +122,8 @@ fn main() {
             app.manage(store);
             #[cfg(variant = "direct")]
             app.manage(support::Support::load(folder.join("support.json")));
+            #[cfg(variant = "direct")]
+            app.manage(updates::Updates::new(folder.join("updates.json")));
             #[cfg(target_os = "macos")]
             menu::show(app.handle(), settings.language)?;
             let theme = theme_override().or(commands::theme_of(settings.theme));

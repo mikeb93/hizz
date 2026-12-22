@@ -11,4 +11,4 @@ export interface Licenses {
   texts: string[];
 }
 
-export function collectLicenses(target?: string): Licenses;
+export function collectLicenses(target?: string, features?: string[]): Licenses;

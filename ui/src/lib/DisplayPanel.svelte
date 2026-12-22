@@ -1,5 +1,6 @@
 <!-- Analysis and view options. -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { DEFAULT_SETTINGS, FFT_SIZES, type Settings } from './backend';
   import { COLORMAPS, gradient } from './colormaps';
   import Help from './Help.svelte';
@@ -18,6 +19,8 @@
     onchange: (change: Partial<Settings>) => void;
     onchannel: (channel: 'all' | 'average' | number) => void;
     onlicenses: () => void;
+    /** Further options for the app. */
+    children?: Snippet;
   }
 
   const {
@@ -30,6 +33,7 @@
     onchange,
     onchannel,
     onlicenses,
+    children,
   }: Props = $props();
 
   const rounded = (value: number) =>
@@ -180,6 +184,7 @@
       <option value="en">English</option>
     </select>
   </label>
+  {@render children?.()}
   <details>
     <summary>{texts.shortcuts}</summary>
     <dl class="keys">

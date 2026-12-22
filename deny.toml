@@ -1,6 +1,16 @@
 # License check: cargo deny check
 # No GPL/LGPL/AGPL. Give a reason for every addition to this list.
 
+# What the packages contain, including the optional updater of the version from the website
+[graph]
+all-features = true
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+]
+
 [licenses]
 allow = [
   "MIT",
@@ -9,6 +19,8 @@ allow = [
   "BSD-3-Clause",
   # Permissive. Used by the Windows clipboard access of arboard.
   "BSL-1.0",
+  # Permissive, like MIT. Used by the encrypted connection of the updater (ring, rustls-webpki).
+  "ISC",
   "MPL-2.0",
   "Unicode-3.0",
   "Zlib",

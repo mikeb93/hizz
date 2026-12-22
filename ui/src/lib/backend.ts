@@ -154,3 +154,8 @@ export function copyImage(pixels: Uint8Array, width: number): Promise<void> {
 export function finishTest(report: string, success: boolean): Promise<void> {
   return invoke('finish_test', { report, success });
 }
+
+/** What an update test should do, see `update-test.ts`. Only exists in test builds. */
+export function testPlan(): Promise<string | null> {
+  return invoke('test_plan');
+}

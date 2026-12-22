@@ -1,7 +1,8 @@
 <!-- Asks for support now and then. Only part of the version from the website. -->
 <script lang="ts">
-  import { countFile, openSupportPage, silenceSupport, SUPPORT_TEXTS } from './support';
+  import { countFile, silenceSupport, SUPPORT_TEXTS } from './support';
   import type { Language } from './texts';
+  import { openDownloadPage } from './website';
 
   interface Props {
     language: Language;
@@ -26,7 +27,7 @@
 
   async function support() {
     try {
-      await openSupportPage(language);
+      await openDownloadPage(language);
       visible = false;
     } catch {
       failed = true;
@@ -40,30 +41,10 @@
 </script>
 
 {#if visible}
-  <section aria-label={texts.title}>
+  <section class="notice" aria-label={texts.title}>
     <p role="status">{failed ? texts.failed : texts.request}</p>
     <button type="button" onclick={support}>{texts.support}</button>
     <button type="button" onclick={() => (visible = false)}>{texts.later}</button>
     <button type="button" onclick={never}>{texts.never}</button>
   </section>
 {/if}
-
-<style>
-  section {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 16px;
-    border-top: 1px solid var(--line);
-    background: var(--surface);
-  }
-
-  p {
-    flex: 1;
-  }
-
-  button {
-    height: 26px;
-  }
-</style>

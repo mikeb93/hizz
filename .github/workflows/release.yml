@@ -32,6 +32,11 @@ jobs:
       - name: Check version and address of the website
         if: github.ref_type == 'tag'
         run: npm run check:release -- "$GITHUB_REF_NAME"
+      - name: Check that updates can be signed
+        if: github.ref_type == 'tag'
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: test "$HAS_KEY" = true || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is missing"; exit 1; }
 
   packages:
     needs: check
@@ -49,12 +54,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
       # The packages for the stores are not meant for download.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: package-{linux,macos,windows}
           path: packages
           merge-multiple: true
+      - name: Sign the updates and describe them for the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/update-files.mjs packages website/updates
+          # Unpacked, this belongs on the website. The app does not need the rest of the packages.
+          (cd website && zip -r "../website-updates-$GITHUB_REF_NAME.zip" updates)
+          rm packages/*.app.tar.gz packages/*.sig
       - name: Create a draft with checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,7 +82,7 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "$GITHUB_REF_NAME" --notes-file SHA256SUMS -- *
+            --title "$GITHUB_REF_NAME" --notes-file SHA256SUMS -- * "../website-updates-$GITHUB_REF_NAME.zip"
 
   testflight:
     if: github.event_name == 'workflow_dispatch' && inputs.testflight

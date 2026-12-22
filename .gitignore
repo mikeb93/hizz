@@ -9,6 +9,7 @@ testdata/generated/
 .env.*
 *.p8
 *.p12
+*.key
 *.cer
 *.provisionprofile
 /docs/

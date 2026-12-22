@@ -1,0 +1,9 @@
+{
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://hizz.mike-sommer.de/updates/latest.json"],
+      "pubkey": "",
+      "requireSignedVersion": true
+    }
+  }
+}

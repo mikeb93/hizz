@@ -13,7 +13,7 @@ beforeEach(() => {
   hasBrowser = true;
   mockIPC((command) => {
     calls.push(command);
-    if (command === 'open_support_page' && !hasBrowser) throw new Error('no browser');
+    if (command === 'open_download_page' && !hasBrowser) throw new Error('no browser');
     return command === 'count_file' ? isDue : undefined;
   });
 });
@@ -42,7 +42,7 @@ test('counts every file once and stays hidden until it is due', async () => {
 
 test('every button closes it', async () => {
   for (const [button, command] of [
-    ['Support', 'open_support_page'],
+    ['Support', 'open_download_page'],
     ['Later', undefined],
     ["Don't show again", 'silence_support'],
   ] as const) {

@@ -5,9 +5,14 @@ const VARIANTS: [&str; 3] = ["direct", "mas", "msstore"];
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(variant, values(\"direct\", \"mas\", \"msstore\"))");
     println!("cargo::rerun-if-env-changed=APP_VARIANT");
-    if let Ok(variant) = std::env::var("APP_VARIANT")
-        && !variant.is_empty()
-    {
+    let variant = std::env::var("APP_VARIANT").unwrap_or_default();
+    // The updater is a package of its own, which only a feature can leave out.
+    assert_eq!(
+        variant == "direct",
+        std::env::var_os("CARGO_FEATURE_UPDATES").is_some(),
+        "the feature \"updates\" belongs to APP_VARIANT=direct"
+    );
+    if !variant.is_empty() {
         assert!(
             VARIANTS.contains(&variant.as_str()),
             "unknown APP_VARIANT: {variant}"

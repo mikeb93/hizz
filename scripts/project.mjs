@@ -6,6 +6,10 @@ import { join } from 'node:path';
 
 export const ROOT = join(import.meta.dirname, '..');
 export const config = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
+/** Settings of the updater, only part of the version from the website. */
+export const { updater } = JSON.parse(
+  readFileSync(join(ROOT, 'src-tauri/tauri.direct.conf.json'), 'utf8'),
+).plugins;
 export const version = /^version = "(.+)"/m.exec(readFileSync(join(ROOT, 'Cargo.toml'), 'utf8'))[1];
 
 /** Runs a program and shows its output. Fails if the program fails. */
@@ -27,9 +31,13 @@ export function read(command, args) {
   return stdout;
 }
 
+/** Only the version from the website looks for updates. */
+const UPDATES = ['--features', 'updates', '--config', 'src-tauri/tauri.direct.conf.json'];
+
 export function tauriBuild(variant, args, env = {}) {
+  const options = variant === 'direct' ? [...UPDATES, ...args] : args;
   // Called without npm, which would need a shell on Windows that breaks quoted arguments.
-  run(process.execPath, [join(ROOT, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', ...args], {
+  run(process.execPath, [join(ROOT, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', ...options], {
     env: { ...process.env, ...env, APP_VARIANT: variant },
   });
 }

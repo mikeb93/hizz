@@ -236,6 +236,15 @@ pub fn finish_test(app: AppHandle, report: String, success: bool) {
     app.exit(i32::from(!success));
 }
 
+/// What the UI should test. Nothing after an update, which starts another version.
+#[cfg(feature = "self-test")]
+#[tauri::command]
+pub fn test_plan(app: AppHandle) -> Option<String> {
+    let version = std::env::var("SELF_TEST_VERSION").ok()?;
+    let is_same = app.package_info().version.to_string() == version;
+    std::env::var("SELF_TEST_PLAN").ok().filter(|_| is_same)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

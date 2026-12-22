@@ -111,3 +111,22 @@ input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* A narrow strip that asks or tells something without blocking the work. */
+.notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.notice p {
+  flex: 1;
+}
+
+.notice button {
+  height: 26px;
+}

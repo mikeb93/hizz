@@ -20,7 +20,10 @@ serde_json = "1.0.151"
 sys-locale = "0.3.2"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 
 [features]
+# Looks for new versions. Only for the version from the website, see build.rs.
+updates = ["dep:tauri-plugin-updater"]
 # Lets the UI test or measure itself and report the result, see .github/workflows/ci.yml
 self-test = []

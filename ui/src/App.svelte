@@ -81,6 +81,20 @@
   if (__APP_VARIANT__ === 'direct') {
     void import('./lib/SupportNotice.svelte').then((module) => (SupportNotice = module.default));
   }
+  /** Looks for new versions, with the same restriction. */
+  let updateParts = $state.raw<typeof import('./lib/updates') | null>(null);
+  let updates = $state.raw<InstanceType<(typeof import('./lib/updates'))['Updates']> | null>(null);
+
+  async function startUpdates() {
+    if (__APP_VARIANT__ !== 'direct') return;
+    updateParts = await import('./lib/updates');
+    updates = new updateParts.Updates();
+    await updates.start();
+    if (import.meta.env.MODE === 'update-test') {
+      const { testUpdates } = await import('./lib/update-test');
+      await testUpdates();
+    }
+  }
   let windowWidth = $state(0);
   let windowHeight = $state(0);
   let plotWidth = $state(0);
@@ -326,6 +340,7 @@
     if (item === 'open') void chooseFile();
     else if (item === 'settings') togglePanel('display');
     else if (item === 'licenses') showsLicenses = true;
+    else if (item === 'updates') void updates?.check();
     else if (!file) return;
     else if (item === 'export') togglePanel('export');
     else if (item === 'zoomIn') plot?.zoom(0.8);
@@ -376,6 +391,7 @@
       }
       started = true;
       await connect(handle);
+      await startUpdates();
     })();
     return () => dark.removeEventListener('change', update);
   });
@@ -521,12 +537,19 @@
               onchange={change}
               onchannel={chooseChannel}
               onlicenses={() => (showsLicenses = true)}
-            />
+            >
+              {#if updateParts && updates}
+                <updateParts.UpdateOptions {language} {updates} />
+              {/if}
+            </DisplayPanel>
           {/if}
         </aside>
       {/if}
     </div>
 
+    {#if updateParts && updates}
+      <updateParts.UpdateNotice {language} {updates} />
+    {/if}
     {#if SupportNotice}
       <SupportNotice {language} file={finished && file ? file.file : null} />
     {/if}

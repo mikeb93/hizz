@@ -1,7 +1,7 @@
 // Packages for macOS. Both run on Intel and Apple Silicon.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { config, read, ROOT, run, tauriBuild, version } from './project.mjs';
 
 const TARGET = 'universal-apple-darwin';
@@ -47,7 +47,14 @@ function build(variant, bundle, settings, args = []) {
   if (systems !== 'arm64,x86_64') throw new Error(`the program is only built for ${systems}`);
 }
 
-/** DMG for the website. */
+/** The app in the form in which the updater expects it. */
+export function archiveApp(app, file) {
+  // Without this variable, tar adds files with attributes that do not belong to the app.
+  const env = { ...process.env, COPYFILE_DISABLE: '1' };
+  run('tar', ['-czf', file, '-C', dirname(app), basename(app)], { env });
+}
+
+/** DMG for the website, and the same app for updates. */
 export function buildDmg({ isSigned }) {
   if (isSigned) {
     // With these variables, Tauri has the app checked by Apple.
@@ -61,6 +68,7 @@ export function buildDmg({ isSigned }) {
   build('direct', 'dmg,app', { signingIdentity });
   const image = join(folder, readdirSync(folder).find((name) => name.endsWith('.dmg')));
   const mount = join(ROOT, 'target/dmg');
+  const update = join(ROOT, 'target/update.app.tar.gz');
   run('hdiutil', ['attach', image, '-nobrowse', '-readonly', '-mountpoint', mount]);
   try {
     const app = join(mount, `${config.productName}.app`);
@@ -70,10 +78,11 @@ export function buildDmg({ isSigned }) {
       run('xcrun', ['stapler', 'validate', app]);
       run('spctl', ['--assess', '--type', 'execute', '--verbose', app]);
     }
+    archiveApp(app, update);
   } finally {
     run('hdiutil', ['detach', mount]);
   }
-  return { program: PROGRAM, file: image };
+  return { program: PROGRAM, file: image, update };
 }
 
 /** Reads the provisioning profile and makes sure that it belongs to this app. */

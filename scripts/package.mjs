@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { checkVariant } from './check-variant.mjs';
 import { buildDmg, buildStorePackage } from './package-macos.mjs';
 import { buildMsix } from './package-msix.mjs';
+import { MACOS_UPDATE } from './update-files.mjs';
 import { config, ROOT, tauriBuild, version } from './project.mjs';
 
 const OUTPUT = join(ROOT, 'target/packages');
@@ -64,9 +65,11 @@ if (isSigned && process.platform !== 'darwin') {
   throw new Error('--signed is only available on macOS, the Microsoft Store signs the MSIX itself');
 }
 
-const { program, file } = target.build({ isSigned });
+const { program, file, update } = target.build({ isSigned });
 checkVariant(variant, join(ROOT, program));
 mkdirSync(OUTPUT, { recursive: true });
 const result = join(OUTPUT, `${config.productName}-${version}-${target.name}`);
 cpSync(file, result);
+// On Windows, the updater uses the installer itself.
+if (update) cpSync(update, join(OUTPUT, `${config.productName}-${version}-${MACOS_UPDATE}`));
 console.log(`Ready: ${result}${isSigned ? '' : ' (for testing, not signed)'}`);

@@ -118,6 +118,12 @@ pub fn show(app: &AppHandle, language: LanguageName) -> tauri::Result<()> {
         }
     };
     let menu = build(app, if is_german { &GERMAN } else { &ENGLISH })?;
+    #[cfg(variant = "direct")]
+    if let Some(application) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        let text = crate::updates::menu_text(is_german);
+        // Below "About", where other apps have it as well.
+        application.insert(&MenuItemBuilder::with_id("updates", text).build(app)?, 1)?;
+    }
     app.set_menu(menu)?;
     Ok(())
 }

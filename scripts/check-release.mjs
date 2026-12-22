@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { config, ROOT, version } from './project.mjs';
+import { config, ROOT, updater, version } from './project.mjs';
 
 const tag = process.argv[2];
 const problems = [];
@@ -28,6 +28,12 @@ for (const page of [homepage, `${homepage}en.html`]) {
 if (protocol !== 'https:' || !pathname.endsWith('/')) {
   problems.push('"homepage" has to start with https:// and end with /');
 }
+
+if (updater.endpoints.join() !== `${homepage}updates/latest.json`) {
+  problems.push('the address for updates in tauri.direct.conf.json does not belong to "homepage"');
+}
+// Without it, the app refuses every update, also the one that would repair this.
+if (!updater.pubkey) problems.push('"pubkey" is missing in tauri.direct.conf.json');
 
 for (const problem of problems) console.error(`error   ${problem}`);
 if (problems.length > 0) process.exit(1);

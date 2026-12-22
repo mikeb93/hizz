@@ -35,16 +35,19 @@ function licenseTexts(folder) {
 /** One program for both kinds of Mac contains the packages of both. */
 const UNIVERSAL = ['aarch64-apple-darwin', 'x86_64-apple-darwin'];
 
-function rustPackages(target) {
+function rustPackages(target, features) {
   if (target === 'universal-apple-darwin') {
-    const both = UNIVERSAL.flatMap(rustPackages);
+    const both = UNIVERSAL.flatMap((system) => rustPackages(system, features));
     return [...new Map(both.map((entry) => [entry.source, entry])).values()];
   }
   const run = (command, args) =>
     execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
   target ??= /host: (.+)/.exec(run('rustc', ['-vV']))[1];
   const metadata = JSON.parse(
-    run('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', target]),
+    run('cargo', [
+      ...['metadata', '--format-version', '1', '--locked', '--filter-platform', target],
+      ...features.flatMap((feature) => ['--features', `app/${feature}`]),
+    ]),
   );
   const packages = new Map(metadata.packages.map((entry) => [entry.id, entry]));
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
@@ -135,11 +138,11 @@ function standardText({ name, license, authors }, all) {
   );
 }
 
-/** Packages in alphabetical order. Equal texts are stored once, packages refer to them. */
-export function collectLicenses(target) {
+/** Packages in alphabetical order, including those of optional features. Equal texts are stored once, packages refer to them. */
+export function collectLicenses(target, features = []) {
   const texts = [];
   const known = new Map();
-  const crates = rustPackages(target);
+  const crates = rustPackages(target, features);
   const all = [standardLibrary(), ...webViewLoader(crates), ...crates, ...npmPackages()];
   for (const entry of all) {
     if (entry.texts.length === 0) entry.texts = [standardText(entry, all)];

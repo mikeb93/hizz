@@ -42,18 +42,19 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           REQUIRE_TESTDATA: 1
-      - name: Check the version with the support notice
+      - name: Check the version from the website
         env:
           APP_VARIANT: direct
         run: |
-          cargo clippy -p app --all-targets --locked -- -D warnings
-          cargo test -p app --locked
-      - name: Only the version from the website contains the support notice
+          cargo clippy -p app --all-targets --features updates --locked -- -D warnings
+          cargo test -p app --features updates --locked
+      - name: Only the version from the website contains the support notice and updates
         run: |
           for variant in direct mas msstore; do
-            APP_VARIANT=$variant npm run tauri build -- --debug --no-bundle
-            node scripts/check-variant.mjs $variant target/debug/hizz
+            node scripts/check-variant.mjs $variant
           done
+      - name: No request without consent, new versions are announced
+        run: timeout 600 xvfb-run -a npm run test:updates
       - run: npm run build:e2e
       - name: Open, zoom and export in the real app
         run: timeout 180 xvfb-run -a npm run test:e2e

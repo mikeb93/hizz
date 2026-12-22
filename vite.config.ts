@@ -28,7 +28,10 @@ function licenses(): Plugin {
     resolveId: (source) => (source === 'virtual:licenses' ? id : undefined),
     load(source) {
       if (source !== id) return undefined;
-      const content = JSON.stringify(collectLicenses(process.env.TAURI_ENV_TARGET_TRIPLE));
+      const features = variant === 'direct' ? ['updates'] : [];
+      const content = JSON.stringify(
+        collectLicenses(process.env.TAURI_ENV_TARGET_TRIPLE, features),
+      );
       return `export default JSON.parse(${JSON.stringify(content)});`;
     },
   };

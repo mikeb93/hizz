@@ -8,9 +8,6 @@ use tauri::State;
 
 use crate::storage;
 
-/// Parts of the website in German and English. Its address is `homepage` in tauri.conf.json.
-const SUPPORT_PAGE_DE: &str = concat!(env!("HOMEPAGE"), "#download");
-const SUPPORT_PAGE_EN: &str = concat!(env!("HOMEPAGE"), "en.html#download");
 const FILES_BEFORE_FIRST_NOTICE: u32 = 5;
 const DAYS_BEFORE_FIRST_NOTICE: u32 = 3;
 const DAYS_BETWEEN_NOTICES: i64 = 60;
@@ -83,28 +80,6 @@ pub fn count_file(support: State<'_, Support>, today: i64) -> Result<bool, &'sta
 #[tauri::command(async)]
 pub fn silence_support(support: State<'_, Support>) -> Result<(), &'static str> {
     support.change(|usage| usage.is_silenced = true)
-}
-
-/// Opens the page in the standard browser. The app itself never uses the network.
-#[tauri::command(async)]
-pub fn open_support_page(language: &str) -> Result<(), &'static str> {
-    let page = if language == "de" {
-        SUPPORT_PAGE_DE
-    } else {
-        SUPPORT_PAGE_EN
-    };
-    #[cfg(target_os = "macos")]
-    let (program, arguments) = ("open", [page]);
-    #[cfg(windows)]
-    let (program, arguments) = ("rundll32", ["url.dll,FileProtocolHandler", page]);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let (program, arguments) = ("xdg-open", [page]);
-    let result = std::process::Command::new(program).args(arguments).status();
-    if result.is_ok_and(|status| status.success()) {
-        Ok(())
-    } else {
-        Err("no browser")
-    }
 }
 
 #[cfg(test)]

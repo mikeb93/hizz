@@ -127,6 +127,10 @@ jobs:
           for ($i = 0; $i -lt 30 -and (Test-Path "$classes\Applications\hizz.exe"); $i++) { Start-Sleep 1 }
           if (Test-Path "$classes\Applications\hizz.exe") { throw "entries are left behind" }
           if ((Get-Item "$classes\.flac\OpenWithProgids").Property -contains "Hizz.Audio") { throw "type is left behind" }
+      - name: Update an old version, refuse forged updates
+        if: ${{ !inputs.signed }}
+        run: npm run test:updates
+        timeout-minutes: 25
       - name: Install, start and remove the package for the Microsoft Store
         shell: pwsh
         run: |
@@ -211,6 +215,10 @@ jobs:
       - name: Build the package for the Mac App Store
         # Apple accepts every build number only once. The first ones were uploaded by hand.
         run: BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100)) npm run package -- mas ${{ inputs.signed && '--signed' || '' }}
+      - name: Update an old version, refuse forged updates
+        if: ${{ !inputs.signed }}
+        run: npm run test:updates
+        timeout-minutes: 25
       - name: Remove certificates and keys
         if: always() && inputs.signed
         run: |
@@ -219,7 +227,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-macos
-          path: target/packages/*.dmg
+          path: |
+            target/packages/*.dmg
+            target/packages/*.app.tar.gz
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
