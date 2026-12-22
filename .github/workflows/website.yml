@@ -9,7 +9,7 @@ name: Website
 # WEBSITE_CONTACT, which is described in scripts/website.mjs.
 on:
   pull_request:
-    paths: ["website/**", "scripts/website*", .github/workflows/website.yml]
+    paths: ["website/**", "scripts/website*", ".github/workflows/website*.yml"]
   release:
     types: [released]
   workflow_dispatch:
@@ -34,8 +34,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx eslint website scripts --max-warnings 0
-      - name: Every placeholder has a value
-        run: npm test -- ../scripts/website.test.ts
+      - name: Every placeholder has a value and downloads are counted
+        run: npm test -- ../scripts/website
 
   deploy:
     if: github.event_name != 'pull_request'
