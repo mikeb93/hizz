@@ -178,6 +178,22 @@ impl Spectrogram {
         }
     }
 
+    /// Adds frames to all channels, each with the same number of frames one after another.
+    ///
+    /// # Panics
+    /// If a channel is missing or its values are not complete frames.
+    pub fn push_all(&mut self, spectra: &[Vec<f32>]) {
+        assert_eq!(spectra.len(), self.channels(), "one buffer per channel");
+        let bins = self.bins();
+        let frames = spectra.first().map_or(0, Vec::len) / bins;
+        assert!(spectra.iter().all(|spectra| spectra.len() == frames * bins));
+        for frame in 0..frames {
+            for (channel, spectra) in spectra.iter().enumerate() {
+                self.push(channel, &spectra[frame * bins..(frame + 1) * bins]);
+            }
+        }
+    }
+
     /// Finishes the last column. `end_sample` is the length of the signal if its
     /// end has been reached.
     pub fn finish(&mut self, end_sample: Option<u64>) {

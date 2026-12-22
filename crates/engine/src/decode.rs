@@ -16,12 +16,12 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::packet::Packet;
 use symphonia::core::units::{TimeBase, Timestamp};
 use symphonia_adapter_libopus::OpusDecoder;
 
 use crate::identify;
 use crate::mp4;
+use crate::packets::{Block, PacketDecoder, Planes};
 
 /// Files with more channels are most likely damaged and would need too much memory.
 const MAX_CHANNELS: usize = 32;
@@ -104,7 +104,7 @@ pub struct AudioInfo {
 /// Decodes one audio track block by block.
 pub struct Decoder {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
+    packets: PacketDecoder,
     track_id: u32,
     time_base: Option<TimeBase>,
     /// Time stamps show whether packets are missing.
@@ -123,7 +123,7 @@ pub struct Decoder {
     new_part: bool,
     silence: u64,
     /// Decoded block that waits until the silence before it has been returned.
-    held: Option<Vec<Vec<f32>>>,
+    held: Option<Planes>,
     skipped_packets: u64,
     packet_bytes: u64,
 }
@@ -216,12 +216,14 @@ impl Decoder {
         };
         let duration = track.duration.map(|duration| duration.get() as i64);
         let num_frames = track.num_frames;
+        let packets =
+            PacketDecoder::new(track.id, params.clone(), decoder, (channels, sample_rate));
         let mut decoder = Self {
             track_id: track.id,
             time_base: track.time_base,
             detects_gaps,
             format,
-            decoder,
+            packets,
             info,
             offset: 0,
             priming: 0,
@@ -267,11 +269,17 @@ impl Decoder {
         self.position.unwrap_or(0)
     }
 
+    /// Whether the next block is not decoded yet, so it can take a moment.
+    #[must_use]
+    pub fn has_to_wait(&self) -> bool {
+        self.silence == 0 && self.held.is_none() && self.packets.is_empty()
+    }
+
     /// Decodes the next block into one buffer per channel.
     ///
     /// Returns `false` at the end of the file. A truncated file ends early, so
     /// everything before the damage can still be shown.
-    pub fn next_block(&mut self, planes: &mut Vec<Vec<f32>>) -> Result<bool, DecodeError> {
+    pub fn next_block(&mut self, planes: &mut Planes) -> Result<bool, DecodeError> {
         loop {
             if self.silence > 0 {
                 let frames = self.silence.min(SILENCE_BLOCK);
@@ -289,25 +297,27 @@ impl Decoder {
                 self.advance(planes.first().map_or(0, Vec::len) as u64);
                 return Ok(true);
             }
-            let Some(packet) = self.next_packet()? else {
+            let Some(mut block) = self.next_packet()? else {
                 return Ok(false);
             };
-            let Some(frames) = self.decode(&packet, planes) else {
+            let Some(decoded) = block.planes.take() else {
                 self.skipped_packets += 1;
                 // Keeps everything after the damage at the right time.
                 if self.position.is_some() {
-                    self.silence = self.to_frames(packet.dur.get() as i64).max(0) as u64;
+                    self.silence = self.to_frames(block.duration as i64).max(0) as u64;
                     self.silence = self.silence.min(self.max_gap());
                 }
                 continue;
             };
+            let frames = decoded.first().map_or(0, Vec::len);
             if frames == 0 {
                 continue;
             }
+            *planes = decoded;
             if std::mem::take(&mut self.new_part) {
-                self.offset += self.end_of(&packet) - (self.position() + frames as u64) as i64;
+                self.offset += self.end_of(&block) - (self.position() + frames as u64) as i64;
             }
-            let start = self.end_of(&packet) - frames as i64;
+            let start = self.end_of(&block) - frames as i64;
             let Some(position) = self.position else {
                 // First block after a jump. Samples before the start do not count.
                 let early = (-start).clamp(0, frames as i64) as usize;
@@ -353,7 +363,7 @@ impl Decoder {
             track_id: self.track_id,
         };
         guarded(|| Ok(self.format.seek(SeekMode::Accurate, to)?))?;
-        self.decoder.reset();
+        self.packets.reset();
         self.position = None;
         self.silence = 0;
         self.held = None;
@@ -362,12 +372,14 @@ impl Decoder {
 
     /// Reads until the first samples, which reveals the offset.
     fn read_first_block(&mut self) -> Result<(), DecodeError> {
-        let mut planes = Vec::new();
-        while let Some(packet) = self.next_packet()? {
-            match self.decode(&packet, &mut planes) {
-                Some(0) => {}
-                Some(frames) => {
-                    self.offset = self.end_of(&packet) - frames as i64;
+        while let Some(mut block) = self.next_packet()? {
+            match block.planes.take() {
+                Some(planes) => {
+                    let frames = planes.first().map_or(0, Vec::len);
+                    if frames == 0 {
+                        continue;
+                    }
+                    self.offset = self.end_of(&block) - frames as i64;
                     if self.skipped_packets > 0 {
                         // Damage at the beginning: trust the time stamps instead.
                         let start = self.offset.clamp(0, self.max_gap() as i64);
@@ -431,44 +443,33 @@ impl Decoder {
         }
         self.track_id = track.id;
         self.time_base = track.time_base;
-        self.decoder = decoder;
+        let spec = (self.info.channels, self.info.sample_rate);
+        self.packets = PacketDecoder::new(track.id, params.clone(), decoder, spec);
         self.new_part = true;
         true
     }
 
-    fn next_packet(&mut self) -> Result<Option<Packet>, DecodeError> {
+    fn next_packet(&mut self) -> Result<Option<Block>, DecodeError> {
         loop {
-            let result = guarded(|| Ok(self.format.next_packet()));
-            match result? {
-                Ok(Some(packet)) if packet.track_id == self.track_id => {
-                    self.packet_bytes += packet.data.len() as u64;
-                    return Ok(Some(packet));
+            match self.packets.next(self.format.as_mut())? {
+                Ok(block) => {
+                    self.packet_bytes += block.bytes as u64;
+                    return Ok(Some(block));
                 }
-                Ok(Some(_)) => {}
-                Ok(None) => return Ok(None),
-                Err(SymphoniaError::ResetRequired)
+                Err(Ok(())) => return Ok(None),
+                Err(Err(SymphoniaError::ResetRequired))
                     if guarded(|| Ok(self.start_next_part())) == Ok(true) => {}
-                Err(SymphoniaError::IoError(error)) if error.kind() != ErrorKind::UnexpectedEof => {
+                Err(Err(SymphoniaError::IoError(error)))
+                    if error.kind() != ErrorKind::UnexpectedEof =>
+                {
                     return Err(error.into());
                 }
-                Err(_) => {
+                Err(Err(_)) => {
                     self.skipped_packets += 1;
                     return Ok(None);
                 }
             }
         }
-    }
-
-    /// Returns the number of samples per channel, or `None` for a damaged packet.
-    fn decode(&mut self, packet: &Packet, planes: &mut Vec<Vec<f32>>) -> Option<usize> {
-        let buffer = guarded(|| Ok(self.decoder.decode(packet)?)).ok()?;
-        let same_layout = buffer.spec().channels().count() == self.info.channels
-            && buffer.spec().rate() == self.info.sample_rate;
-        if !same_layout {
-            return None;
-        }
-        buffer.copy_to_vecs_planar(planes);
-        Some(buffer.frames())
     }
 
     fn advance(&mut self, frames: u64) {
@@ -481,9 +482,8 @@ impl Decoder {
 
     /// Position of the end of a packet. The start is less reliable, because samples
     /// can be cut off there.
-    fn end_of(&self, packet: &Packet) -> i64 {
-        let end = packet.pts.get().saturating_add_unsigned(packet.dur.get());
-        self.to_frames(end) - self.offset
+    fn end_of(&self, block: &Block) -> i64 {
+        self.to_frames(block.end) - self.offset
     }
 
     fn to_frames(&self, ticks: i64) -> i64 {
@@ -499,7 +499,7 @@ impl Decoder {
 
 /// Treats a panic in the decoding libraries as damage. It happens for some files with
 /// senseless numbers in their header.
-fn guarded<T>(work: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, DecodeError> {
+pub fn guarded<T>(work: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, DecodeError> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(DecodeError::Damaged))
 }
 
@@ -528,7 +528,7 @@ impl MediaSource for Unseekable {
     }
 }
 
-fn probe(
+pub fn probe(
     source: Box<dyn MediaSource>,
     extension: Option<&str>,
 ) -> Result<Box<dyn FormatReader>, DecodeError> {
@@ -545,7 +545,7 @@ fn probe(
     )?)
 }
 
-fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, DecodeError> {
+pub fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, DecodeError> {
     static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
         let mut registry = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut registry);

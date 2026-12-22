@@ -8,6 +8,8 @@ pub mod decode;
 mod identify;
 pub mod level;
 mod mp4;
+mod packets;
 pub mod render;
 pub mod spectrogram;
 pub mod stft;
+mod workers;
