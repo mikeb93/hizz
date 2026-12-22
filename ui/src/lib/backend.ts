@@ -30,8 +30,6 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   language: 'system' | 'en' | 'de';
   sidebar: boolean;
-  /** Icon and name of the app in exported images. */
-  watermark: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,7 +42,6 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   language: 'system',
   sidebar: true,
-  watermark: true,
 };
 
 export interface OpenedFile {

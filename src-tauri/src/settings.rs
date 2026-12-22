@@ -28,8 +28,6 @@ pub struct Settings {
     pub theme: ThemeName,
     pub language: LanguageName,
     pub sidebar: bool,
-    /// Icon and name of the app in exported images.
-    pub watermark: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +92,6 @@ impl Default for Settings {
             theme: ThemeName::System,
             language: LanguageName::System,
             sidebar: true,
-            watermark: true,
         }
     }
 }

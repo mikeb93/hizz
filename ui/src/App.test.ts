@@ -409,12 +409,6 @@ test('exports exactly the current view', async () => {
     });
     expect(width).toBeGreaterThan(3000);
   }
-
-  // The icon of the watermark is part of the image until it is switched off.
-  expect(decode).toHaveBeenCalledTimes(1);
-  await fireEvent.click(screen.getByLabelText('Watermark with icon and name'));
-  expect(callsOf('save_settings').at(-1)?.args).toMatchObject({ settings: { watermark: false } });
-  await fireEvent.click(button);
-  await waitFor(() => expect(callsOf('save_image')).toHaveLength(2));
+  // The icon of the watermark is part of the image.
   expect(decode).toHaveBeenCalledTimes(1);
 });

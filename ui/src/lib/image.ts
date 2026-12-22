@@ -32,8 +32,6 @@ export interface ImageContent {
   /** Readings of the points as text. */
   readings: string[];
   colours: ImageColours;
-  /** Shows icon and name of the app in the corner. */
-  watermark: boolean;
   texts: Texts;
 }
 
@@ -86,23 +84,22 @@ export async function drawImage(content: ImageContent, size: ImageSize) {
   const width = right - left;
   const height = Math.floor((bottom - top - px(GAP) * (channels.length - 1)) / channels.length);
 
-  let end = size.width - px(16);
-  if (content.watermark) {
-    // Above the plot, so it never covers any data.
-    write(__APP_NAME__, end, px(34), { align: 'right', font: '600', points: 16 });
-    end -= context.measureText(__APP_NAME__).width + px(8 + 36);
-    const image = new Image();
-    image.src = icon;
-    await image.decode();
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(image, end, px(16), px(36), px(36));
-    end -= px(16);
-  }
+  // Icon and name of the app, above the plot so that they never cover any data.
+  const nameEnd = size.width - px(16);
+  write(__APP_NAME__, nameEnd, px(34), { align: 'right', font: '600', points: 16 });
+  const iconStart = nameEnd - context.measureText(__APP_NAME__).width - px(8 + 36);
+  const image = new Image();
+  image.src = icon;
+  await image.decode();
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, iconStart, px(16), px(36), px(36));
+
+  const textWidth = iconStart - px(16) - left;
   context.font = `600 ${px(16)}px ${FONT}`;
-  const title = shorten(context, content.title, end - left);
+  const title = shorten(context, content.title, textWidth);
   write(title, left, px(24), { colour: colours.text, font: '600', points: 16 });
   context.font = `${px(12)}px ${FONT}`;
-  write(shorten(context, content.details, end - left), left, px(46));
+  write(shorten(context, content.details, textWidth), left, px(46));
 
   // One after another, so they share the same detailed analysis.
   for (const [index, { channel, name }] of channels.entries()) {

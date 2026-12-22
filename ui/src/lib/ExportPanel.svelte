@@ -13,8 +13,6 @@
     /** Index into the list of sizes, 0 is the window. */
     choice: number;
     onchoice: (choice: number) => void;
-    watermark: boolean;
-    onwatermark: (watermark: boolean) => void;
     onsave: () => void;
     oncopy: () => void;
   }
@@ -27,8 +25,6 @@
     windowSize,
     choice,
     onchoice,
-    watermark,
-    onwatermark,
     onsave,
     oncopy,
   }: Props = $props();
@@ -56,14 +52,6 @@
       </label>
     {/each}
   </fieldset>
-  <label class="watermark">
-    <input
-      type="checkbox"
-      checked={watermark}
-      onchange={(event) => onwatermark(event.currentTarget.checked)}
-    />
-    <span>{texts.watermark}</span>
-  </label>
   <button type="button" class="primary" disabled={!ready || working} onclick={onsave}>
     {texts.save}
   </button>
@@ -74,8 +62,7 @@
 </section>
 
 <style>
-  .size,
-  .watermark {
+  .size {
     justify-content: flex-start;
     gap: 9px;
     padding: 5px 0;
