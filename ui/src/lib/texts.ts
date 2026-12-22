@@ -93,7 +93,7 @@ const en = {
   exportWaits: 'Export is available as soon as the analysis is finished.',
 
   licenses: 'Open source licences',
-  licensesIntro: 'The app contains the following software. Many thanks to everyone who works on it.',
+  licensesIntro: 'The code of Hizz is licensed under the Mozilla Public License 2.0, except for the name and the icon. The app contains the following software. Many thanks to everyone who works on it.',
   licensesFailed: 'The licences could not be loaded.',
   sourceCode: 'Source code:',
   back: 'Back',
@@ -219,7 +219,7 @@ const de: Texts = {
   exportWaits: 'Der Export ist möglich, sobald die Analyse fertig ist.',
 
   licenses: 'Open-Source-Lizenzen',
-  licensesIntro: 'Die App enthält die folgende Software. Vielen Dank an alle, die daran arbeiten.',
+  licensesIntro: 'Der Code von Hizz steht unter der Mozilla Public License 2.0, ausgenommen Name und Icon. Die App enthält die folgende Software. Vielen Dank an alle, die daran arbeiten.',
   licensesFailed: 'Die Lizenzen konnten nicht geladen werden.',
   sourceCode: 'Quellcode:',
   back: 'Zurück',
