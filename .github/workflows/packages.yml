@@ -209,9 +209,8 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       - name: Build the package for the Mac App Store
-        run: npm run package -- mas ${{ inputs.signed && '--signed' || '' }}
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
+        # Apple accepts every build number only once. The first ones were uploaded by hand.
+        run: BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100)) npm run package -- mas ${{ inputs.signed && '--signed' || '' }}
       - name: Remove certificates and keys
         if: always() && inputs.signed
         run: |
