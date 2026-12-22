@@ -1,31 +1,72 @@
-// Builds a package for testing and checks what it contains. Nothing is published.
+// Builds one package for distribution and checks what it contains. Nothing is published.
 //
-// Usage: npm run package -- <direct|mas|msstore>
+// Usage: npm run package -- <direct|mas|msstore> [--signed]
+//
+// direct   package for the website: DMG on macOS, installer on Windows, DEB on Linux
+// mas      PKG for the Mac App Store, only on macOS
+// msstore  MSIX for the Microsoft Store, only on Windows
+//
+// --signed uses the Apple certificates in the keychain and has the DMG notarised by Apple.
+// Without it, packages are for testing only. The packages end up in target/packages.
 
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { cpSync, mkdirSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkVariant } from './check-variant.mjs';
+import { buildDmg, buildStorePackage } from './package-macos.mjs';
+import { buildMsix } from './package-msix.mjs';
+import { config, ROOT, tauriBuild, version } from './project.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const FORMATS = { darwin: 'dmg', win32: 'nsis', linux: 'deb' };
+const OUTPUT = join(ROOT, 'target/packages');
 
-const variant = process.argv[2];
-if (!['direct', 'mas', 'msstore'].includes(variant)) {
-  console.error('Usage: npm run package -- <direct|mas|msstore>');
+/** The only file with this ending in a folder of the bundler. */
+function bundle(folder, ending) {
+  const path = join(ROOT, 'target/release/bundle', folder);
+  const files = readdirSync(path).filter((name) => name.includes(version) && name.endsWith(ending));
+  if (files.length !== 1) throw new Error(`expected one ${ending} file in ${path}: ${files}`);
+  return join(path, files[0]);
+}
+
+const BUILDS = {
+  darwin: {
+    direct: { name: 'macos.dmg', build: buildDmg },
+    mas: { name: 'mac-app-store.pkg', build: buildStorePackage },
+  },
+  win32: {
+    direct: {
+      name: 'windows-x64-setup.exe',
+      build() {
+        tauriBuild('direct', ['--bundles', 'nsis']);
+        return { program: 'target/release/hizz.exe', file: bundle('nsis', '-setup.exe') };
+      },
+    },
+    msstore: { name: 'microsoft-store.msix', build: buildMsix },
+  },
+  linux: {
+    direct: {
+      name: 'linux-amd64.deb',
+      build() {
+        tauriBuild('direct', ['--bundles', 'deb']);
+        return { program: 'target/release/hizz', file: bundle('deb', '.deb') };
+      },
+    },
+  },
+};
+
+const [variant, ...options] = process.argv.slice(2);
+const target = BUILDS[process.platform]?.[variant];
+if (!target || options.some((option) => option !== '--signed')) {
+  const variants = Object.keys(BUILDS[process.platform] ?? {}).join('|');
+  console.error(`Usage on this system: npm run package -- <${variants}> [--signed]`);
   process.exit(1);
 }
-
-const args = ['run', 'tauri', 'build', '--', '--bundles', FORMATS[process.platform]];
-if (process.platform === 'darwin') {
-  // Signed without a certificate, otherwise Macs with Apple Silicon refuse to start it.
-  args.push('--config', JSON.stringify({ bundle: { macOS: { signingIdentity: '-' } } }));
+const isSigned = options.includes('--signed');
+if (isSigned && process.platform !== 'darwin') {
+  throw new Error('--signed is only available on macOS, the Microsoft Store signs the MSIX itself');
 }
-const { status } = spawnSync('npm', args, {
-  cwd: ROOT,
-  stdio: 'inherit',
-  env: { ...process.env, APP_VARIANT: variant },
-  // npm is a script on Windows.
-  shell: process.platform === 'win32',
-});
-if (status !== 0) process.exit(status ?? 1);
-checkVariant(variant, `${ROOT}/target/release/hizz${process.platform === 'win32' ? '.exe' : ''}`);
+
+const { program, file } = target.build({ isSigned });
+checkVariant(variant, join(ROOT, program));
+mkdirSync(OUTPUT, { recursive: true });
+const result = join(OUTPUT, `${config.productName}-${version}-${target.name}`);
+cpSync(file, result);
+console.log(`Ready: ${result}${isSigned ? '' : ' (for testing, not signed)'}`);

@@ -32,7 +32,14 @@ function licenseTexts(folder) {
   return texts;
 }
 
+/** One program for both kinds of Mac contains the packages of both. */
+const UNIVERSAL = ['aarch64-apple-darwin', 'x86_64-apple-darwin'];
+
 function rustPackages(target) {
+  if (target === 'universal-apple-darwin') {
+    const both = UNIVERSAL.flatMap(rustPackages);
+    return [...new Map(both.map((entry) => [entry.source, entry])).values()];
+  }
   const run = (command, args) =>
     execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
   target ??= /host: (.+)/.exec(run('rustc', ['-vV']))[1];

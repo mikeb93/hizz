@@ -51,5 +51,5 @@ export default defineConfig({
     target: ['safari15', 'chrome107'],
   },
   resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
-  test: { environment: 'jsdom' },
+  test: { environment: 'jsdom', include: ['src/**/*.test.ts', '../scripts/*.test.ts'] },
 });

@@ -17,6 +17,7 @@
     "build:e2e": "tauri build --debug --no-bundle --features self-test --config src-tauri/tauri.e2e.conf.json",
     "test:e2e": "sh scripts/end-to-end.sh",
     "package": "node scripts/package.mjs",
+    "check:release": "node scripts/check-release.mjs",
     "build:sandboxed": "sh scripts/build-sandboxed.sh"
   },
   "devDependencies": {

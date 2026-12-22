@@ -1,5 +1,6 @@
 {
   "bundle": {
+    "linux": { "deb": { "section": "sound" } },
     "fileAssociations": [
       { "ext": ["wav", "wave"], "mimeType": "audio/x-wav;audio/vnd.wave;audio/wav", "role": "Viewer" },
       { "ext": ["aif", "aiff", "aifc"], "mimeType": "audio/x-aiff;audio/x-aifc;audio/aiff", "role": "Viewer" },

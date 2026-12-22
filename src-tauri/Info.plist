@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- The app uses no encryption, so the App Store does not have to ask with every upload. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <!-- System dialogs appear in these languages. -->
   <key>CFBundleLocalizations</key>
   <array>

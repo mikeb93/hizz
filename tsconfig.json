@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["ui", "vite.config.ts"]
+  "include": ["ui", "scripts/*.ts", "vite.config.ts"]
 }
