@@ -9,7 +9,7 @@ const en = {
   display: 'Display',
   export: 'Export…',
   emptyTitle: 'Drop an audio file here to see its spectrogram.',
-  formats: 'WAV, AIFF, FLAC, ALAC, MP3, Vorbis and Opus',
+  formats: 'WAV, AIFF, FLAC, ALAC, MP2, MP3, Vorbis, Opus and MKA',
   supported: 'Supported formats:',
   technicalDetails: 'Technical details',
 
@@ -136,7 +136,7 @@ const de: Texts = {
   display: 'Darstellung',
   export: 'Exportieren…',
   emptyTitle: 'Audiodatei hierher ziehen, um ihr Spektrogramm zu sehen.',
-  formats: 'WAV, AIFF, FLAC, ALAC, MP3, Vorbis und Opus',
+  formats: 'WAV, AIFF, FLAC, ALAC, MP2, MP3, Vorbis, Opus und MKA',
   supported: 'Unterstützte Formate:',
   technicalDetails: 'Technische Angaben',
 

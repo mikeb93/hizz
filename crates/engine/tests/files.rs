@@ -45,6 +45,12 @@ fn tone_has_the_right_frequency_and_level() {
     }
 }
 
+/// Level of the tones in the files of a codec. The MP2 encoder of ffmpeg makes them slightly
+/// louder, and its own decoder reads the same level.
+fn encoded_level(codec: &str) -> f32 {
+    if codec == "MP2" { -5.9 } else { -6.02 }
+}
+
 struct Format {
     suffix: &'static str,
     container: &'static str,
@@ -53,7 +59,7 @@ struct Format {
     lossless: bool,
 }
 
-const FORMATS: [Format; 7] = [
+const FORMATS: [Format; 8] = [
     Format {
         suffix: ".wav",
         container: "WAV",
@@ -85,6 +91,12 @@ const FORMATS: [Format; 7] = [
         lossless: false,
     },
     Format {
+        suffix: ".mp2",
+        container: "MP2",
+        codec: "MP2",
+        lossless: false,
+    },
+    Format {
         suffix: ".mp3",
         container: "MP3",
         codec: "MP3",
@@ -102,8 +114,8 @@ const FORMATS: [Format; 7] = [
 fn every_format_keeps_channels_and_properties() {
     for format in &FORMATS {
         for rate in [44_100, 48_000, 96_000] {
-            // MP3 ends at 48 kHz. Opus files are always 48 kHz.
-            if (format.codec == "MP3" && rate > 48_000)
+            // MP2 and MP3 end at 48 kHz. Opus files are always 48 kHz.
+            if (["MP2", "MP3"].contains(&format.codec) && rate > 48_000)
                 || (format.codec == "Opus" && rate != 48_000)
             {
                 continue;
@@ -135,10 +147,45 @@ fn every_format_keeps_channels_and_properties() {
                         assert!((0..3000).contains(&added), "{name}: {added}");
                     }
                     for (channel, hz) in [1000.0, 3000.0].into_iter().take(channels).enumerate() {
-                        assert_tone(&name, &result.cache, channel, hz, -6.02);
+                        assert_tone(
+                            &name,
+                            &result.cache,
+                            channel,
+                            hz,
+                            encoded_level(format.codec),
+                        );
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn matroska_keeps_channels_and_properties() {
+    for (name, codec, bits) in [
+        ("format-pcm.mka", "PCM", Some(24)),
+        ("format-flac.mka", "FLAC", Some(24)),
+        ("format-alac.mka", "ALAC", Some(24)),
+        ("format-mp2.mka", "MP2", None),
+        ("format-mp3.mka", "MP3", None),
+        ("format-vorbis.mka", "Vorbis", None),
+        ("format-opus.mka", "Opus", None),
+    ] {
+        let Some(path) = file(name) else { continue };
+        let result = analyse(&path).unwrap();
+        let info = &result.info;
+        assert_eq!((info.container, info.codec), ("Matroska", codec), "{name}");
+        assert_eq!((info.sample_rate, info.channels), (48_000, 2), "{name}");
+        assert_eq!(info.bits_per_sample, bits, "{name}");
+        assert_eq!(result.summary.skipped_packets, 0, "{name}");
+        let frames = result.summary.frames as i64;
+        let allowed = if bits.is_some() { 0..1 } else { 0..3000 };
+        assert!(allowed.contains(&(frames - 96_000)), "{name}: {frames}");
+        let expected = info.expected_frames.unwrap() as i64;
+        assert!((expected - frames).abs() < 3000, "{name}: {expected}");
+        for (channel, hz) in [(0, 1000.0), (1, 3000.0)] {
+            assert_tone(name, &result.cache, channel, hz, encoded_level(codec));
         }
     }
 }
@@ -171,7 +218,14 @@ fn tone_starts(path: &Path) -> Vec<usize> {
 
 #[test]
 fn the_time_axis_starts_where_the_audio_starts() {
-    for name in ["start.wav", "start.mp3", "start-vorbis.ogg", "start-1.opus"] {
+    for name in [
+        "start.wav",
+        "start.mp3",
+        "start-vorbis.ogg",
+        "start-1.opus",
+        "start-vorbis.mka",
+        "start-opus.mka",
+    ] {
         let Some(path) = file(name) else { continue };
         let starts = tone_starts(&path);
         assert_eq!(starts.len(), 1, "{name}: {starts:?}");
@@ -220,8 +274,14 @@ fn jumping_ends_up_at_the_right_position() {
         ("sweep.flac", 0.0),
         ("sweep-alac.m4a", 0.0),
         ("sweep-vorbis.ogg", 1e-4),
+        ("sweep.mp2", 1e-4),
         ("sweep.mp3", 1e-4),
         ("sweep.opus", 2e-2),
+        ("sweep-flac.mka", 0.0),
+        ("sweep-vorbis.mka", 1e-4),
+        ("sweep-mp2.mka", 1e-4),
+        ("sweep-mp3.mka", 1e-4),
+        ("sweep-opus.mka", 2e-2),
     ] {
         let Some(path) = file(name) else { return };
         let mut planes = Vec::new();
@@ -309,6 +369,8 @@ fn problems_are_told_apart() {
         ("unsupported-ac3.mp4", unsupported("AC-3")),
         ("unsupported-aac.m4a", unsupported("AAC")),
         ("unsupported-aac.aac", unsupported("AAC")),
+        ("unsupported-aac.mka", unsupported("AAC")),
+        ("unsupported-ac3.mka", unsupported("AC-3")),
         (
             "unsupported-surround.opus",
             unsupported("Opus with 6 channels"),

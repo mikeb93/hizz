@@ -35,6 +35,8 @@ const SILENCE_BLOCK: u64 = 1 << 16;
 const MAX_PRIMING: i64 = 8192;
 /// Lossy decoders need a moment after a jump until their output is right.
 const WARM_UP_SECONDS: f64 = 0.25;
+/// Matroska rounds its time stamps, usually to milliseconds. The sum of two such errors.
+const ROUNDING_SECONDS: f64 = 0.002;
 
 /// Why a file could not be opened or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +111,11 @@ pub struct Decoder {
     time_base: Option<TimeBase>,
     /// Time stamps show whether packets are missing.
     detects_gaps: bool,
+    /// Time stamps are rounded and the length of packets can be missing.
+    coarse_times: bool,
+    /// End of the first block. If all blocks have the same length, it tells where the others
+    /// begin, more precisely than rounded time stamps.
+    first_end: i64,
     info: AudioInfo,
     /// Difference between time stamps and decoded samples, for example because the
     /// encoder added samples at the beginning.
@@ -161,7 +168,10 @@ impl Decoder {
         let mut decoder = match read(open()?) {
             // Some readers look at the end of the file first and give up if it is missing.
             // Without the ability to jump they read whatever is there.
-            Err(DecodeError::Damaged) => read(Box::new(Unseekable(open()?)))?,
+            // The one for Matroska does not find any content then.
+            Err(DecodeError::Damaged | DecodeError::Unsupported(None)) => {
+                read(Box::new(Unseekable(open()?)))?
+            }
             result => result?,
         };
         if decoder.info.container == "MP4"
@@ -181,7 +191,9 @@ impl Decoder {
             "aiff" => ("AIFF", false),
             "flac" => ("FLAC", true),
             "ogg" => ("Ogg", true),
+            "mp2" => ("MP2", false),
             "mp3" => ("MP3", false),
+            "matroska" => ("Matroska", true),
             "isomp4" => ("MP4", false),
             _ => return Err(DecodeError::Unsupported(None)),
         };
@@ -211,15 +223,24 @@ impl Decoder {
             codec: codec_name(decoder.codec_info().short_name),
             sample_rate,
             channels,
-            bits_per_sample: bit_depth(params),
+            bits_per_sample: bit_depth(params, decoder.codec_info().short_name),
             expected_frames: None,
         };
-        let duration = track.duration.map(|duration| duration.get() as i64);
+        let coarse_times = container == "Matroska";
+        let duration = if coarse_times {
+            // Only known for the whole file. Tracks use the same unit.
+            format.media_info().duration
+        } else {
+            track.duration
+        };
+        let duration = duration.map(|duration| duration.get() as i64);
         let num_frames = track.num_frames;
         let mut decoder = Self {
             track_id: track.id,
             time_base: track.time_base,
             detects_gaps,
+            coarse_times,
+            first_end: 0,
             format,
             decoder,
             info,
@@ -305,10 +326,11 @@ impl Decoder {
                 continue;
             }
             if std::mem::take(&mut self.new_part) {
-                self.offset += self.end_of(&packet) - (self.position() + frames as u64) as i64;
+                self.offset += self.start_of(&packet, frames) - self.position() as i64;
             }
-            let start = self.end_of(&packet) - frames as i64;
+            let start = self.start_of(&packet, frames);
             let Some(position) = self.position else {
+                let start = self.align(start, frames);
                 // First block after a jump. Samples before the start do not count.
                 let early = (-start).clamp(0, frames as i64) as usize;
                 if early == frames {
@@ -321,7 +343,8 @@ impl Decoder {
                 return Ok(true);
             };
             let gap = start - position as i64;
-            if self.detects_gaps && gap > frames as i64 / 2 && gap as u64 <= self.max_gap() {
+            let tolerance = (frames as i64 / 2).max(self.rounding());
+            if self.detects_gaps && gap > tolerance && gap as u64 <= self.max_gap() {
                 self.skipped_packets += 1;
                 self.silence = gap as u64;
                 self.held = Some(std::mem::take(planes));
@@ -344,6 +367,11 @@ impl Decoder {
         }
         let rate = f64::from(self.info.sample_rate);
         let target = frame as f64 - WARM_UP_SECONDS * rate;
+        if self.coarse_times && target < 0.0 && self.position == Some(0) {
+            // Close to the beginning, where Matroska has no point to jump to. Nothing has been
+            // returned yet, so reading simply starts there.
+            return Ok(());
+        }
         let target = target.max(-(self.priming as f64)) + self.offset as f64;
         let ticks = self.time_base.map_or(target, |base| {
             target / rate * f64::from(base.denom.get()) / f64::from(base.numer.get())
@@ -367,13 +395,19 @@ impl Decoder {
             match self.decode(&packet, &mut planes) {
                 Some(0) => {}
                 Some(frames) => {
-                    self.offset = self.end_of(&packet) - frames as i64;
+                    self.offset = self.start_of(&packet, frames);
+                    if self.coarse_times {
+                        // Samples that do not count have negative time stamps, and the decoder
+                        // has already left them out.
+                        self.offset = self.offset.max(0);
+                    }
                     if self.skipped_packets > 0 {
                         // Damage at the beginning: trust the time stamps instead.
                         let start = self.offset.clamp(0, self.max_gap() as i64);
                         self.silence = start as u64;
                         self.offset -= start;
                     }
+                    self.first_end = self.silence as i64 + frames as i64;
                     self.held = Some(planes);
                     return Ok(());
                 }
@@ -479,11 +513,35 @@ impl Decoder {
         (MAX_GAP_SECONDS * i64::from(self.info.sample_rate)) as u64
     }
 
-    /// Position of the end of a packet. The start is less reliable, because samples
-    /// can be cut off there.
-    fn end_of(&self, packet: &Packet) -> i64 {
+    /// Largest error of the time stamps in samples.
+    fn rounding(&self) -> i64 {
+        if self.coarse_times {
+            (ROUNDING_SECONDS * f64::from(self.info.sample_rate)) as i64
+        } else {
+            0
+        }
+    }
+
+    /// Position of the first of the samples that were decoded from a packet.
+    fn start_of(&self, packet: &Packet, frames: usize) -> i64 {
+        if self.coarse_times {
+            return self.to_frames(packet.pts.get()) - self.offset;
+        }
+        // The end is more reliable, because samples can be cut off at the start.
         let end = packet.pts.get().saturating_add_unsigned(packet.dur.get());
-        self.to_frames(end) - self.offset
+        self.to_frames(end) - self.offset - frames as i64
+    }
+
+    /// Corrects the rounded position of a block, as long as all blocks have the same length.
+    fn align(&self, start: i64, frames: usize) -> i64 {
+        let frames = frames as i64;
+        let blocks = (start - self.first_end + frames / 2).div_euclid(frames);
+        let aligned = self.first_end + blocks * frames;
+        if (aligned - start).abs() <= self.rounding() {
+            aligned
+        } else {
+            start
+        }
     }
 
     fn to_frames(&self, ticks: i64) -> i64 {
@@ -579,6 +637,7 @@ fn codec_name(short_name: &'static str) -> &'static str {
     match short_name {
         "flac" => "FLAC",
         "alac" => "ALAC",
+        "mp2" => "MP2",
         "mp3" => "MP3",
         "vorbis" => "Vorbis",
         "opus" => "Opus",
@@ -590,7 +649,11 @@ fn codec_name(short_name: &'static str) -> &'static str {
     }
 }
 
-fn bit_depth(params: &AudioCodecParameters) -> Option<u32> {
+fn bit_depth(params: &AudioCodecParameters, codec: &str) -> Option<u32> {
+    if matches!(codec, "mp2" | "mp3" | "vorbis" | "opus") {
+        // Matroska files often name one, but it only describes the output of some decoder.
+        return None;
+    }
     if params.codec == CODEC_ID_ALAC {
         // The reader leaves it out, but the ALAC header has it after the packet
         // length (4 bytes) and the version (1 byte).

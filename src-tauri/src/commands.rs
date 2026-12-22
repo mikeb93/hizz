@@ -16,7 +16,7 @@ use crate::settings::{ColormapName, ScaleName, Settings, Store, ThemeName};
 
 /// Only filters the dialog. The content decides whether a file can be opened.
 const EXTENSIONS: &[&str] = &[
-    "wav", "wave", "aif", "aiff", "aifc", "flac", "m4a", "mp3", "ogg", "oga", "opus",
+    "wav", "wave", "aif", "aiff", "aifc", "flac", "m4a", "mp2", "mp3", "ogg", "oga", "opus", "mka",
 ];
 
 #[tauri::command]
