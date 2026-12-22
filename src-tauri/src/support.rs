@@ -8,8 +8,8 @@ use tauri::State;
 
 use crate::storage;
 
-/// Placeholder until the website exists. It has to be replaced before the first release.
-const SUPPORT_PAGE: &str = "https://example.com/#support-page";
+/// Part of the website. Its address is `homepage` in tauri.conf.json.
+const SUPPORT_PAGE: &str = concat!(env!("HOMEPAGE"), "#support-page");
 const FILES_BEFORE_FIRST_NOTICE: u32 = 5;
 const DAYS_BEFORE_FIRST_NOTICE: u32 = 3;
 const DAYS_BETWEEN_NOTICES: i64 = 60;

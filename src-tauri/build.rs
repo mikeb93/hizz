@@ -14,5 +14,12 @@ fn main() {
         );
         println!("cargo::rustc-cfg=variant=\"{variant}\"");
     }
+    println!("cargo::rerun-if-changed=tauri.conf.json");
+    let config = std::fs::read_to_string("tauri.conf.json").expect("tauri.conf.json is missing");
+    let config: serde_json::Value = serde_json::from_str(&config).expect("invalid configuration");
+    let homepage = config["bundle"]["homepage"]
+        .as_str()
+        .expect("homepage is missing");
+    println!("cargo::rustc-env=HOMEPAGE={homepage}");
     tauri_build::build();
 }
