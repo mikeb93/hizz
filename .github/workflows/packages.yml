@@ -136,7 +136,7 @@ jobs:
           Copy-Item (Get-Item target/packages/*.msix) $package
           $publisher = ([xml](Get-Content target/msix/content/AppxManifest.xml)).Package.Identity.Publisher
           $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation Cert:\CurrentUser\My
-          Export-Certificate $certificate -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Export-Certificate -Cert $certificate -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
           Import-Certificate "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
           $signtool = Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Select-Object -Last 1
           & $signtool sign /fd SHA256 /sha1 $certificate.Thumbprint $package
