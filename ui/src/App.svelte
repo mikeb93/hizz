@@ -284,6 +284,7 @@
         muted: colour('--text-muted'),
         marker: colour('--marker'),
       },
+      watermark: settings.watermark,
       texts,
     };
     return drawImage(content, [windowSize, ...FIXED_SIZES][sizeChoice] ?? windowSize);
@@ -507,6 +508,8 @@
               {windowSize}
               choice={sizeChoice}
               onchoice={(choice) => (sizeChoice = choice)}
+              watermark={settings.watermark}
+              onwatermark={(watermark) => change({ watermark })}
               onsave={save}
               oncopy={copy}
             />

@@ -372,6 +372,13 @@ test('exports exactly the current view', async () => {
   HTMLCanvasElement.prototype.getContext = (() => context) as never;
   HTMLCanvasElement.prototype.toBlob = (done) => done(new Blob(['image']));
   Blob.prototype.arrayBuffer ??= () => Promise.resolve(new ArrayBuffer(5));
+  const decode = vi.fn(() => Promise.resolve());
+  vi.stubGlobal(
+    'Image',
+    class {
+      decode = decode;
+    },
+  );
 
   await start(opened);
   await fireEvent.click(screen.getByLabelText('Magma'));
@@ -402,4 +409,12 @@ test('exports exactly the current view', async () => {
     });
     expect(width).toBeGreaterThan(3000);
   }
+
+  // The icon of the watermark is part of the image until it is switched off.
+  expect(decode).toHaveBeenCalledTimes(1);
+  await fireEvent.click(screen.getByLabelText('Watermark with icon and name'));
+  expect(callsOf('save_settings').at(-1)?.args).toMatchObject({ settings: { watermark: false } });
+  await fireEvent.click(button);
+  await waitFor(() => expect(callsOf('save_image')).toHaveLength(2));
+  expect(decode).toHaveBeenCalledTimes(1);
 });
