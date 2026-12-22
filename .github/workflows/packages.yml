@@ -9,10 +9,6 @@ on:
         description: Sign the packages for macOS and have them checked by Apple
         type: boolean
         required: true
-      macos:
-        description: Build the packages for macOS
-        type: boolean
-        required: true
 
 permissions:
   contents: read
@@ -46,7 +42,7 @@ jobs:
           name: package-linux
           path: target/packages/*.deb
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.signed && 14 || 3 }}
 
   # Installs the package on systems that contain nothing but the basics.
   linux-install:
@@ -162,16 +158,15 @@ jobs:
           name: package-windows
           path: target/packages/*.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.signed && 14 || 3 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-microsoft-store
           path: target/packages/*.msix
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.signed && 14 || 3 }}
 
   macos:
-    if: inputs.macos
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -231,10 +226,10 @@ jobs:
             target/packages/*.dmg
             target/packages/*.app.tar.gz
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.signed && 14 || 3 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-mac-app-store
           path: target/packages/*.pkg
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.signed && 14 || 3 }}

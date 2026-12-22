@@ -44,7 +44,6 @@ jobs:
     uses: ./.github/workflows/packages.yml
     with:
       signed: true
-      macos: true
     secrets: inherit
 
   files:

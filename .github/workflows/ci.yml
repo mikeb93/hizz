@@ -1,10 +1,16 @@
 name: CI
 
-# Linux runs on every push. macOS and Windows run on pull requests only,
-# because their minutes are more expensive in private repositories.
+# Pull requests are tested on all three systems. After a merge, only Linux runs again, which
+# also renews the cache that new branches start with. Two labels add slow jobs, so set them when
+# the pull request is created or before the next push:
+#   packages     builds, installs and checks the packages for all systems
+#   performance  measures the drawing speed on Linux
 on:
   push:
+    branches: [main]
+    paths-ignore: ["**.md", LICENSE, ".github/images/**"]
   pull_request:
+    paths-ignore: ["**.md", LICENSE, ".github/images/**"]
 
 permissions:
   contents: read
@@ -15,9 +21,8 @@ concurrency:
 
 jobs:
   linux:
-    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install system libraries
@@ -61,9 +66,9 @@ jobs:
 
   # Measures how fast WebKitGTK receives and draws images, without a graphics card.
   linux-performance:
-    if: github.event_name == 'pull_request'
+    if: contains(github.event.pull_request.labels.*.name, 'performance')
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -92,7 +97,6 @@ jobs:
         run: timeout 180 xvfb-run -a ./target/release/hizz "$RUNNER_TEMP/5min.flac"
 
   licenses:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -129,7 +133,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -148,7 +152,6 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           REQUIRE_TESTDATA: 1
-      - run: npm run tauri build -- --debug --no-bundle
       - run: npm run build:e2e
       - name: Open, zoom and export in the real app
         run: npm run test:e2e
@@ -157,11 +160,9 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run build:sandboxed
 
-  # Packages for testing. The ones for macOS take long and cost the most minutes, so they
-  # are only built if the pull request has the label "macos-packages".
+  # Packages for testing. A release builds and checks them in any case.
   packages:
-    if: github.event_name == 'pull_request'
+    if: contains(github.event.pull_request.labels.*.name, 'packages')
     uses: ./.github/workflows/packages.yml
     with:
       signed: false
-      macos: ${{ contains(github.event.pull_request.labels.*.name, 'macos-packages') }}
