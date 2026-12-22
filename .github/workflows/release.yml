@@ -1,8 +1,9 @@
 name: Release
 
 # Builds the signed packages. A tag such as v1.0.0 also creates a draft of the release, which
-# only becomes visible when someone publishes it by hand. Started by hand, the workflow can
-# send the version for the Mac App Store to TestFlight.
+# only becomes visible when someone publishes it by hand. Started by hand, the workflow is a
+# rehearsal: the same files end up in the artifact "release-files", and it can send the version
+# for the Mac App Store to TestFlight.
 on:
   push:
     tags: ["v*"]
@@ -29,11 +30,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Check version and address of the website
-        if: github.ref_type == 'tag'
-        run: npm run check:release -- "$GITHUB_REF_NAME"
+      - name: Check version, notes and address of the website
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: npm run check:release -- $TAG
       - name: Check that updates can be signed
-        if: github.ref_type == 'tag'
         env:
           HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: test "$HAS_KEY" = true || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is missing"; exit 1; }
@@ -46,13 +47,10 @@ jobs:
       macos: true
     secrets: inherit
 
-  draft:
-    if: github.ref_type == 'tag'
+  files:
     needs: packages
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -69,20 +67,45 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/update-files.mjs packages website/updates
+      - name: Collect everything for the release
         run: |
-          node scripts/update-files.mjs packages website/updates
+          mkdir release
+          version=$(node -p "require('./package.json').version")
           # Unpacked, this belongs on the website. The app does not need the rest of the packages.
-          (cd website && zip -r "../website-updates-$GITHUB_REF_NAME.zip" updates)
+          (cd website && zip -r "../release/website-updates-v$version.zip" updates)
           rm packages/*.app.tar.gz packages/*.sig
+          mv packages/* release/
+          (cd release && sha256sum -- *.dmg *.exe *.deb > SHA256SUMS && cat SHA256SUMS)
+          node scripts/release-notes.mjs > notes.md
+          cat notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            release
+            notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+  # Separate, because this is the only job that may write to the repository.
+  draft:
+    if: github.ref_type == 'tag'
+    needs: files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
       - name: Create a draft with checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd packages
-          sha256sum -- * > SHA256SUMS
-          cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "$GITHUB_REF_NAME" --notes-file SHA256SUMS -- * "../website-updates-$GITHUB_REF_NAME.zip"
+            --title "$GITHUB_REF_NAME" --notes-file notes.md -- release/*
 
   testflight:
     if: github.event_name == 'workflow_dispatch' && inputs.testflight

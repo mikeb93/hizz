@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, ROOT, updater, version } from './project.mjs';
+import { releaseNotes } from './release-notes.mjs';
 
 const tag = process.argv[2];
 const problems = [];
@@ -16,13 +17,22 @@ const npmVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).
 if (npmVersion !== version) {
   problems.push(`package.json has version ${npmVersion}, Cargo.toml has ${version}`);
 }
+if (!releaseNotes(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'), version)) {
+  problems.push(`CHANGELOG.md does not describe version ${version}`);
+}
 const { homepage } = config.bundle;
 const { protocol, pathname } = new URL(homepage);
 // The support notice in the app leads there, so publish the website before the release.
-for (const page of [homepage, `${homepage}en.html`]) {
+const load = async (page) => {
   const answer = await fetch(page, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-  // Only a warning, because the website needs the packages before it can go online.
-  if (!answer?.ok) console.log(`::warning::${page} is not online (${answer?.status ?? 'no answer'})`);
+  return answer?.ok ? answer.text() : null;
+};
+// The host answers with the start page instead of an error if a page does not exist.
+const german = await load(homepage);
+const english = await load(`${homepage}en.html`);
+// Only a warning, because the website needs the packages before it can go online.
+if (german === null || english === null || english === german) {
+  console.log(`::warning::${homepage} or its page en.html is not online yet`);
 }
 // The app adds the part of the page to the address.
 if (protocol !== 'https:' || !pathname.endsWith('/')) {
