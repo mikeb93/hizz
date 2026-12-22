@@ -6,7 +6,7 @@ What is new in each version of Hizz, written for the people who use it.
 
 The first version. Drop in an audio file and see its spectrogram.
 
-- Reads WAV, AIFF, FLAC, ALAC, MP3, AAC-LC, Vorbis and Opus
+- Reads WAV, AIFF, FLAC, ALAC, MP3, Vorbis and Opus
 - Shows the picture while the file is still being read, also for recordings of several hours
 - Measures time, frequency and level, and the difference between two points
 - Zooms into time and frequency and calculates the section again with more detail

@@ -5,7 +5,7 @@
       { "ext": ["wav", "wave"], "mimeType": "audio/x-wav;audio/vnd.wave;audio/wav", "role": "Viewer" },
       { "ext": ["aif", "aiff", "aifc"], "mimeType": "audio/x-aiff;audio/x-aifc;audio/aiff", "role": "Viewer" },
       { "ext": ["flac"], "mimeType": "audio/flac;audio/x-flac", "role": "Viewer" },
-      { "ext": ["m4a", "m4b", "mp4"], "mimeType": "audio/mp4;audio/x-m4a;audio/x-m4b;video/mp4", "role": "Viewer" },
+      { "ext": ["m4a"], "mimeType": "audio/mp4;audio/x-m4a", "role": "Viewer" },
       { "ext": ["mp3"], "mimeType": "audio/mpeg", "role": "Viewer" },
       {
         "ext": ["ogg", "oga", "opus"],

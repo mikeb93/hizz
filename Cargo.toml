@@ -27,7 +27,6 @@ realfft.opt-level = 3
 rustfft.opt-level = 3
 symphonia-bundle-flac.opt-level = 3
 symphonia-bundle-mp3.opt-level = 3
-symphonia-codec-aac.opt-level = 3
 symphonia-codec-alac.opt-level = 3
 symphonia-codec-pcm.opt-level = 3
 symphonia-codec-vorbis.opt-level = 3

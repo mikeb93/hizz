@@ -144,7 +144,6 @@ for (const hz of RATES) {
     // Lossy formats have no bit depth. MP3 ends at 48 kHz, Opus always decodes to 48 kHz.
     const source = `format-${hz}-24-${layout}.wav`;
     const base = `format-${hz}-${layout}`;
-    encode(source, `${base}-aac.m4a`, ['-c:a', 'aac', '-b:a', '192k']);
     if (hasLibvorbis) {
       encode(source, `${base}-vorbis.ogg`, vorbisArgs);
     } else {
@@ -163,18 +162,15 @@ encode(sweep, 'sweep.flac', ['-c:a', 'flac']);
 encode(sweep, 'sweep.mp3', ['-c:a', 'libmp3lame', '-b:a', '192k']);
 encode(sweep, 'sweep.opus', ['-c:a', 'libopus', '-b:a', '128k']);
 encode(sweep, 'sweep-alac.m4a', ['-c:a', 'alac']);
-encode(sweep, 'sweep-aac.m4a', ['-c:a', 'aac', '-b:a', '192k']);
 encode(sweep, 'sweep-vorbis.ogg', ['-ac', '2', ...vorbisArgs]);
 
 // A tone that starts after exactly one second shows whether the time axis is right.
-// The faint noise in front of it is there because ffmpeg's AAC encoder can hang on silence.
 const start = 'start.wav';
 save(
   start,
   wav([signal(SECONDS, rate, (t) => (t < 1 ? 0 : 0.5 * Math.sin(2 * Math.PI * LEFT_HZ * t)) + 0.001 * (random() - 0.5))], rate, 24),
 );
 encode(start, 'start.mp3', ['-c:a', 'libmp3lame', '-b:a', '192k']);
-encode(start, 'start-aac.m4a', ['-c:a', 'aac', '-b:a', '192k']);
 if (hasLibvorbis) encode(start, 'start-vorbis.ogg', vorbisArgs);
 for (const part of [1, 2]) {
   encode(start, `start-${part}.opus`, ['-c:a', 'libopus', '-b:a', '128k', '-serial_offset', String(part)]);
@@ -194,22 +190,9 @@ save('broken-random.wav', corrupted);
 save('broken-not-audio.flac', Buffer.from('This is not an audio file.\n'));
 encode('format-48000-16-stereo.wav', 'unsupported.wv', ['-c:a', 'wavpack']);
 encode('format-48000-16-stereo.wav', 'unsupported-ac3.mp4', ['-c:a', 'ac3']);
-encode('format-48000-16-stereo.wav', 'unsupported-surround.m4a', ['-ac', '6', '-c:a', 'aac']);
-if (encoders.stdout.includes(' aac_at ')) {
-  // Only macOS can create HE-AAC here. The profiles are HE-AAC and HE-AAC v2.
-  for (const profile of ['4', '28']) {
-    encode('format-48000-16-stereo.wav', `unsupported-heaac-${profile}.m4a`, [
-      '-c:a', 'aac_at', '-profile:a', profile, '-b:a', '32k',
-    ]);
-  }
-  // HE-AAC that the header describes as ordinary AAC with half the sample rate.
-  encode('unsupported-heaac-4.m4a', 'heaac.aac', ['-c', 'copy']);
-  encode('heaac.aac', 'hidden.m4a', ['-c', 'copy', '-bsf:a', 'aac_adtstoasc']);
-  const hidden = readFileSync(join(OUT, 'hidden.m4a'));
-  // The rate follows 28 bytes after the name of the sample entry.
-  hidden.writeUInt16BE(24000, hidden.indexOf('mp4a', hidden.indexOf('stsd')) + 28);
-  save('unsupported-heaac-hidden.m4a', hidden);
-  for (const name of ['heaac.aac', 'hidden.m4a']) rmSync(join(OUT, name));
+encode('format-48000-16-stereo.wav', 'unsupported-surround.opus', ['-ac', '6', '-c:a', 'libopus']);
+for (const ending of ['m4a', 'aac']) {
+  encode('format-48000-16-stereo.wav', `unsupported-aac.${ending}`, ['-c:a', 'aac']);
 }
 // A video without sound.
 encode('signal-silence.wav', 'no-audio.mp4', [

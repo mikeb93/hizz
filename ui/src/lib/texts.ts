@@ -9,7 +9,7 @@ const en = {
   display: 'Display',
   export: 'Export…',
   emptyTitle: 'Drop an audio file here to see its spectrogram.',
-  formats: 'WAV, AIFF, FLAC, ALAC, MP3, AAC-LC, Vorbis and Opus',
+  formats: 'WAV, AIFF, FLAC, ALAC, MP3, Vorbis and Opus',
   supported: 'Supported formats:',
   technicalDetails: 'Technical details',
 
@@ -125,6 +125,7 @@ const en = {
     internal: 'The analysis stopped unexpectedly. The file may be damaged.',
   } as Record<FailureReason, string>,
   unsupportedFormat: (format: string) => `This format is not supported: ${format}.`,
+  aacHelp: 'Convert the file to WAV with another program and open that instead. The spectrogram stays the same.',
 };
 
 export type Texts = typeof en;
@@ -135,7 +136,7 @@ const de: Texts = {
   display: 'Darstellung',
   export: 'Exportieren…',
   emptyTitle: 'Audiodatei hierher ziehen, um ihr Spektrogramm zu sehen.',
-  formats: 'WAV, AIFF, FLAC, ALAC, MP3, AAC-LC, Vorbis und Opus',
+  formats: 'WAV, AIFF, FLAC, ALAC, MP3, Vorbis und Opus',
   supported: 'Unterstützte Formate:',
   technicalDetails: 'Technische Angaben',
 
@@ -251,6 +252,7 @@ const de: Texts = {
     internal: 'Die Analyse wurde unerwartet beendet. Vielleicht ist die Datei beschädigt.',
   },
   unsupportedFormat: (format) => `Dieses Format wird nicht unterstützt: ${format}.`,
+  aacHelp: 'Wandle die Datei mit einem anderen Programm in WAV um und öffne dann diese. Das Spektrogramm bleibt gleich.',
 };
 
 export const WINDOW_NAMES: Record<WindowName, string> = {

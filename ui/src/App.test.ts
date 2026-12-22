@@ -136,19 +136,24 @@ test('explains why a file could not be opened', async () => {
   const failed = { type: 'failed', id: 1, name: 'text.wav' } as const;
   await start({ ...failed, reason: 'unsupported', format: 'WavPack', detail: 'no decoder' });
   const alert = screen.getByRole('alert');
-  for (const part of ['text.wav', 'not supported: WavPack', 'AAC-LC', 'no decoder']) {
+  for (const part of ['text.wav', 'not supported: WavPack', 'ALAC', 'no decoder']) {
     expect(alert.textContent).toContain(part);
   }
 });
 
+test('tells what helps with AAC files', async () => {
+  await start({ type: 'failed', id: 1, name: 'song.m4a', reason: 'unsupported', format: 'AAC', detail: '' });
+  expect(screen.getByRole('alert').textContent).toContain('Convert the file to WAV');
+});
+
 test('mentions ignored files and damaged parts', async () => {
   await start(
-    { ...opened, container: 'MP4', codec: 'AAC', bitsPerSample: null, ignoredFiles: 2 },
+    { ...opened, container: 'Ogg', codec: 'Vorbis', bitsPerSample: null, ignoredFiles: 2 },
     { ...finished, skippedPackets: 3 },
   );
   expect(screen.getByText('Only the first of 3 files was opened.')).toBeTruthy();
   expect(screen.getByText('Damaged parts are missing or shown as silence.')).toBeTruthy();
-  expect(screen.getByText(/^MP4 AAC · 44.1 kHz · stereo/)).toBeTruthy();
+  expect(screen.getByText(/^Ogg Vorbis · 44.1 kHz · stereo/)).toBeTruthy();
 });
 
 test('changes, stores and resets the options', async () => {

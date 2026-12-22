@@ -8,12 +8,11 @@ use common::{analyse_decoder, file};
 use engine::analysis::Settings;
 use engine::decode::{DecodeError, Decoder};
 
-const FILES: [&str; 8] = [
+const FILES: [&str; 7] = [
     "signal-sweep.wav",
     "sweep.aiff",
     "sweep.flac",
     "sweep-alac.m4a",
-    "sweep-aac.m4a",
     "sweep-vorbis.ogg",
     "sweep.mp3",
     "sweep.opus",

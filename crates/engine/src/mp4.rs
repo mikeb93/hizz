@@ -5,30 +5,11 @@ use std::io::{Read, Seek, SeekFrom};
 /// Start and end position in the file.
 type Range = (u64, u64);
 
-/// The tag is short. Anything longer is something else, for example a cover image.
-const MAX_TAG_SIZE: u64 = 1024;
-
-/// Encoders of lossy formats put additional samples in front of the audio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Priming {
-    /// From the edit list, in the time unit of the track.
-    Ticks(i64),
-    /// From the tag that iTunes writes.
-    Samples(i64),
-}
-
-/// How much of the beginning players leave out.
-pub(crate) fn priming(source: &mut (impl Read + Seek)) -> Option<Priming> {
+/// Start time of the audio in the edit list, in the time unit of the track. Encoders of lossy
+/// formats put additional samples in front of it, which players leave out.
+pub(crate) fn edit_start(source: &mut (impl Read + Seek)) -> Option<i64> {
     let movie = movie(source)?;
     let (track, _) = audio_track(source, movie)?;
-    if let Some(ticks) = edit_start(source, track) {
-        return Some(Priming::Ticks(ticks));
-    }
-    itunes_priming(source, movie).map(Priming::Samples)
-}
-
-/// Start time in the edit list of a track.
-fn edit_start(source: &mut (impl Read + Seek), track: Range) -> Option<i64> {
     let (start, end) = descend(source, track, &[*b"edts", *b"elst"])?;
     let is_long = read_at::<1>(source, start)? == [1];
     let size = if is_long { 20 } else { 12 };
@@ -44,28 +25,6 @@ fn edit_start(source: &mut (impl Read + Seek), track: Range) -> Option<i64> {
             };
             (time >= 0).then_some(time)
         })
-}
-
-/// The second number of the `iTunSMPB` tag, which is hexadecimal.
-fn itunes_priming(source: &mut (impl Read + Seek), movie: Range) -> Option<i64> {
-    let (meta, end) = descend(source, movie, &[*b"udta", *b"meta"])?;
-    // Version and flags come first.
-    let mut tags = descend(source, (meta + 4, end), &[*b"ilst"])?;
-    while let Some(tag) = find_box(source, tags, *b"----") {
-        tags.0 = tag.1;
-        if tag.1 - tag.0 > MAX_TAG_SIZE {
-            continue;
-        }
-        let name = find_box(source, tag, *b"name")?;
-        if read_at::<8>(source, name.0 + 4) != Some(*b"iTunSMPB") {
-            continue;
-        }
-        let data = find_box(source, tag, *b"data")?;
-        let numbers = read_at::<18>(source, data.0 + 8)?;
-        let second = std::str::from_utf8(&numbers).ok()?.split(' ').nth(2)?;
-        return i64::from_str_radix(second, 16).ok();
-    }
-    None
 }
 
 /// Type of the first audio sample entry.
@@ -152,36 +111,20 @@ pub(crate) mod tests {
         bytes
     }
 
-    fn priming_of(edits: &[u8], tags: &[u8]) -> Option<Priming> {
-        let media = atom(b"mdia", &atom(b"hdlr", b"\0\0\0\0\0\0\0\0soun\0\0\0\0"));
-        let track = atom(b"trak", &[edits, &media].concat());
-        let meta = atom(b"meta", &[&[0; 4][..], &atom(b"ilst", tags)].concat());
-        let movie = [track, atom(b"udta", &meta)].concat();
-        priming(&mut Cursor::new(atom(b"moov", &movie)))
-    }
-
-    fn tag(name: &[u8], text: &[u8]) -> Vec<u8> {
-        let name = atom(b"name", &[&[0; 4], name].concat());
-        let data = atom(b"data", &[&[0; 8], text].concat());
-        atom(b"----", &[name, data].concat())
-    }
-
     #[test]
-    fn edit_list_and_tag_tell_the_start() {
+    fn edit_list_tells_the_start() {
         // An empty entry of 1000 ticks, then the audio from tick 1024.
         let mut list = vec![0, 0, 0, 0, 0, 0, 0, 2];
         for number in [1000_i32, -1, 0x10000, 9000, 1024, 0x10000] {
             list.extend(number.to_be_bytes());
         }
         let edits = atom(b"edts", &atom(b"elst", &list));
-        let tags = [
-            tag(b"iTunNORM", b" 00000001 00000002"),
-            tag(b"iTunSMPB", b" 00000000 00000840 000000C0"),
-        ]
-        .concat();
-        assert_eq!(priming_of(&edits, &tags), Some(Priming::Ticks(1024)));
-        assert_eq!(priming_of(&[], &tags), Some(Priming::Samples(2112)));
-        assert_eq!(priming_of(&[], &[]), None);
-        assert_eq!(priming_of(&[], &tag(b"iTunSMPB", b"short")), None);
+        let start_of = |edits: &[u8]| {
+            let media = atom(b"mdia", &atom(b"hdlr", b"\0\0\0\0\0\0\0\0soun\0\0\0\0"));
+            let track = atom(b"trak", &[edits, &media].concat());
+            edit_start(&mut Cursor::new(atom(b"moov", &track)))
+        };
+        assert_eq!(start_of(&edits), Some(1024));
+        assert_eq!(start_of(&[]), None);
     }
 }

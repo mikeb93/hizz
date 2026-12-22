@@ -1,6 +1,6 @@
 //! Recognises file types that cannot be opened, so that the message can name them.
 
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
 
 use crate::decode::DecodeError;
 use crate::mp4;
@@ -14,16 +14,37 @@ pub(crate) fn explain(source: &mut (impl Read + Seek)) -> DecodeError {
     if head.get(4..8) == Some(b"ftyp") {
         return match mp4::sample_entry(source).as_ref() {
             Some(b"drms" | b"enca" | b"drmi") => DecodeError::Protected,
-            Some(b"mp4a" | b"alac") => DecodeError::Damaged,
+            Some(b"alac") => DecodeError::Damaged,
             Some(entry) => DecodeError::Unsupported(sample_entry_name(entry).map(str::to_owned)),
             None => DecodeError::Damaged,
         };
+    }
+    if is_raw_aac(source, &head) {
+        return DecodeError::Unsupported(Some("AAC".to_owned()));
     }
     match signature(&head) {
         Some((_, true)) => DecodeError::Damaged,
         Some((name, false)) => DecodeError::Unsupported(Some(name.to_owned())),
         None => DecodeError::Unsupported(None),
     }
+}
+
+/// Whether the file consists of AAC packets without a container, maybe after a tag.
+fn is_raw_aac(source: &mut (impl Read + Seek), head: &[u8]) -> bool {
+    let start = match head {
+        // The size of the tag has 7 bits per byte and leaves out the 10 bytes at its start.
+        [b'I', b'D', b'3', _, _, _, a, b, c, d, ..] => [a, b, c, d]
+            .iter()
+            .fold(0, |size, byte| size << 7 | u64::from(**byte & 0x7f))
+            .saturating_add(10),
+        _ => 0,
+    };
+    let mut sync = [0; 2];
+    source.seek(SeekFrom::Start(start)).is_ok()
+        && source.read_exact(&mut sync).is_ok()
+        // The bits in between name the version. MP3 has other values in the last two of them.
+        && sync[0] == 0xff
+        && sync[1] & 0xf6 == 0xf0
 }
 
 /// Name of the format and whether this application supports it in general.
@@ -68,6 +89,7 @@ fn signature(head: &[u8]) -> Option<(&'static str, bool)> {
 
 fn sample_entry_name(entry: &[u8; 4]) -> Option<&'static str> {
     Some(match entry {
+        b"mp4a" => "AAC",
         b"ac-3" => "AC-3",
         b"ec-3" => "E-AC-3",
         b"ac-4" => "AC-4",
@@ -109,6 +131,12 @@ mod tests {
     fn other_formats_are_named() {
         let unsupported = |name: &str| DecodeError::Unsupported(Some(name.to_owned()));
         assert_eq!(explain_bytes(&mp4(b"ac-3")), unsupported("AC-3"));
+        assert_eq!(explain_bytes(&mp4(b"mp4a")), unsupported("AAC"));
+        assert_eq!(explain_bytes(b"\xff\xf1\x50\x80"), unsupported("AAC"));
+        assert_eq!(
+            explain_bytes(b"ID3\x04\0\0\0\0\0\x02..\xff\xf9"),
+            unsupported("AAC")
+        );
         assert_eq!(explain_bytes(b"wvpk\0\0\0\0"), unsupported("WavPack"));
         assert_eq!(explain_bytes(b"hello"), DecodeError::Unsupported(None));
         assert_eq!(explain_bytes(b""), DecodeError::Unsupported(None));
@@ -116,9 +144,14 @@ mod tests {
 
     #[test]
     fn broken_files_of_supported_formats_are_damaged() {
+        // The start of an MP3 packet after a tag.
+        assert_eq!(
+            explain_bytes(b"ID3\x04\0\0\0\0\0\x02..\xff\xfb"),
+            DecodeError::Damaged
+        );
         assert_eq!(explain_bytes(b"RIFF\0\0\0\0WAVE"), DecodeError::Damaged);
-        assert_eq!(explain_bytes(&mp4(b"mp4a")), DecodeError::Damaged);
-        let truncated = &mp4(b"mp4a")[..40];
+        assert_eq!(explain_bytes(&mp4(b"alac")), DecodeError::Damaged);
+        let truncated = &mp4(b"alac")[..40];
         assert_eq!(explain_bytes(truncated), DecodeError::Damaged);
     }
 }

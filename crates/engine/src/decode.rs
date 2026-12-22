@@ -8,9 +8,6 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::well_known::profiles::{
-    CODEC_PROFILE_AAC_HE, CODEC_PROFILE_AAC_HE_V2,
-};
 use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_ALAC};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
@@ -24,7 +21,7 @@ use symphonia::core::units::{TimeBase, Timestamp};
 use symphonia_adapter_libopus::OpusDecoder;
 
 use crate::identify;
-use crate::mp4::{self, Priming};
+use crate::mp4;
 
 /// Files with more channels are most likely damaged and would need too much memory.
 const MAX_CHANNELS: usize = 32;
@@ -36,8 +33,6 @@ const SILENCE_BLOCK: u64 = 1 << 16;
 /// Encoders add up to a few thousand samples at the beginning. Files that start later were
 /// cut in an editor, and everything in them is shown.
 const MAX_PRIMING: i64 = 8192;
-/// Packets that are searched for signs of HE-AAC.
-const EXAMINED_PACKETS: usize = 16;
 /// Lossy decoders need a moment after a jump until their output is right.
 const WARM_UP_SECONDS: f64 = 0.25;
 
@@ -169,15 +164,10 @@ impl Decoder {
             Err(DecodeError::Damaged) => read(Box::new(Unseekable(open()?)))?,
             result => result?,
         };
-        if decoder.info.codec == "AAC"
-            && guarded(|| Ok(has_hidden_sbr(probe(open()?, extension)?, decoder.track_id)))?
-        {
-            return Err(DecodeError::Unsupported(Some("HE-AAC".to_owned())));
-        }
         if decoder.info.container == "MP4"
-            && let Some(priming) = mp4::priming(&mut open()?)
+            && let Some(ticks) = mp4::edit_start(&mut open()?)
         {
-            decoder.skip_priming(priming);
+            decoder.skip_priming(ticks);
         }
         Ok(decoder)
     }
@@ -193,8 +183,6 @@ impl Decoder {
             "ogg" => ("Ogg", true),
             "mp3" => ("MP3", false),
             "isomp4" => ("MP4", false),
-            // Without a container nothing tells HE-AAC from AAC-LC.
-            "aac" => return Err(DecodeError::Unsupported(Some("raw AAC".to_owned()))),
             _ => return Err(DecodeError::Unsupported(None)),
         };
 
@@ -209,14 +197,6 @@ impl Decoder {
         // MP4 headers cannot store rates above 65 kHz, the decoder knows better.
         let sample_rate = decoder.codec_params().sample_rate.or(params.sample_rate);
         let sample_rate = sample_rate.filter(|rate| *rate > 0);
-        // HE-AAC announces the full rate, but the part we can decode has only half of it.
-        if params.codec == CODEC_ID_AAC
-            && params
-                .sample_rate
-                .is_some_and(|full| Some(full / 2) == sample_rate)
-        {
-            return Err(DecodeError::Unsupported(Some("HE-AAC".to_owned())));
-        }
         let channels = params.channels.as_ref().map(|channels| channels.count());
         let (Some(sample_rate), Some(channels @ 1..)) = (sample_rate, channels) else {
             return Err(DecodeError::Damaged);
@@ -404,11 +384,8 @@ impl Decoder {
     }
 
     /// Leaves out the samples that the encoder has added at the beginning.
-    fn skip_priming(&mut self, priming: Priming) {
-        let frames = match priming {
-            Priming::Ticks(ticks) => self.to_frames(ticks),
-            Priming::Samples(samples) => samples,
-        };
+    fn skip_priming(&mut self, ticks: i64) {
+        let frames = self.to_frames(ticks);
         let expected = self.info.expected_frames.unwrap_or(u64::MAX);
         if !(1..=MAX_PRIMING).contains(&frames) || frames as u64 >= expected {
             return;
@@ -568,58 +545,6 @@ fn probe(
     )?)
 }
 
-/// Whether AAC packets carry the upper half of the frequencies in a way that the header
-/// does not mention. Without it, the file would seem to end at half of its bandwidth.
-fn has_hidden_sbr(mut format: Box<dyn FormatReader>, track_id: u32) -> bool {
-    let (mut packets, mut hits) = (0, 0);
-    while packets < EXAMINED_PACKETS
-        && let Ok(Some(packet)) = format.next_packet()
-    {
-        if packet.track_id == track_id {
-            packets += 1;
-            hits += usize::from(ends_with_sbr(&packet.data));
-        }
-    }
-    // A single packet can look like this by chance.
-    packets >= 4 && hits * 4 >= packets * 3
-}
-
-/// Whether the last element of an AAC packet contains spectral band replication (SBR).
-///
-/// Elements have no table of contents, but this one is always at the end. So every
-/// possible length is tried, and the bits in front of it have to announce that length.
-fn ends_with_sbr(data: &[u8]) -> bool {
-    let total = data.len() * 8;
-    let bits = |from: usize, count: usize| {
-        (from..from + count).fold(0, |value, index| {
-            value << 1 | usize::from(data[index / 8] >> (7 - index % 8) & 1)
-        })
-    };
-    // Up to seven zeros fill the last byte after the end mark `111`.
-    (0..8).any(|padding| {
-        let Some(end) = total.checked_sub(padding + 3) else {
-            return false;
-        };
-        if bits(end, 3) != 0b111 || bits(end + 3, padding) != 0 {
-            return false;
-        }
-        (1..=269_usize).any(|length| {
-            // Element type `110`, length in 4 or 12 bits, then the kind of content.
-            let head = if length < 15 { 7 } else { 15 };
-            let Some(start) = end.checked_sub(length * 8 + head) else {
-                return false;
-            };
-            let announced = match bits(start + 3, 4) {
-                15 => 14 + bits(start + 7, 8),
-                short => short,
-            };
-            bits(start, 3) == 0b110
-                && announced == length
-                && matches!(bits(start + head, 4), 0xd | 0xe)
-        })
-    })
-}
-
 fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, DecodeError> {
     static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
         let mut registry = CodecRegistry::new();
@@ -627,10 +552,9 @@ fn make_decoder(params: &AudioCodecParameters) -> Result<Box<dyn AudioDecoder>, 
         registry.register_audio_decoder::<OpusDecoder>();
         registry
     });
-    if params.codec == CODEC_ID_AAC
-        && let Some(CODEC_PROFILE_AAC_HE | CODEC_PROFILE_AAC_HE_V2) = params.profile
-    {
-        return Err(DecodeError::Unsupported(Some("HE-AAC".to_owned())));
+    if params.codec == CODEC_ID_AAC {
+        // Left out on purpose, because it is unclear whether it needs a patent license.
+        return Err(DecodeError::Unsupported(Some("AAC".to_owned())));
     }
     CODECS
         .make_audio_decoder(params, &AudioDecoderOptions::default())
@@ -655,7 +579,6 @@ fn codec_name(short_name: &'static str) -> &'static str {
     match short_name {
         "flac" => "FLAC",
         "alac" => "ALAC",
-        "aac" => "AAC",
         "mp3" => "MP3",
         "vorbis" => "Vorbis",
         "opus" => "Opus",
@@ -675,60 +598,4 @@ fn bit_depth(params: &AudioCodecParameters) -> Option<u32> {
         return matches!(depth, 16 | 20 | 24 | 32).then_some((*depth).into());
     }
     params.bits_per_sample
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Packs groups of bits into bytes and fills the last one with zeros.
-    fn packet(groups: &[(u32, u32)]) -> Vec<u8> {
-        let bits: Vec<bool> = groups
-            .iter()
-            .flat_map(|(value, count)| (0..*count).rev().map(move |bit| value >> bit & 1 == 1))
-            .collect();
-        bits.chunks(8)
-            .map(|chunk| {
-                let byte = chunk.iter().fold(0, |byte, bit| byte << 1 | u8::from(*bit));
-                byte << (8 - chunk.len())
-            })
-            .collect()
-    }
-
-    #[test]
-    fn sbr_is_found_at_the_end_of_a_packet() {
-        // Audio data, fill element with a length, kind of content, content, end mark.
-        let short = |kind| {
-            [
-                (0x5a5a5, 20),
-                (0b110, 3),
-                (3, 4),
-                (kind, 4),
-                (0, 20),
-                (0b111, 3),
-            ]
-        };
-        let long = |kind| {
-            let mut groups = vec![
-                (0x5a5a5, 20),
-                (0b110, 3),
-                (15, 4),
-                (26, 8),
-                (kind, 4),
-                (0, 4),
-            ];
-            groups.extend([(0x55, 8); 39]);
-            groups.push((0b111, 3));
-            groups
-        };
-        for kind in [0xd, 0xe] {
-            assert!(ends_with_sbr(&packet(&short(kind))));
-            assert!(ends_with_sbr(&packet(&long(kind))));
-        }
-        // Ordinary filling.
-        assert!(!ends_with_sbr(&packet(&short(0))));
-        assert!(!ends_with_sbr(&packet(&long(1))));
-        assert!(!ends_with_sbr(&[]));
-        assert!(!ends_with_sbr(&[0xff]));
-    }
 }

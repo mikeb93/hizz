@@ -499,6 +499,7 @@
                 {#if failure.reason === 'unsupported'}
                   <p>{texts.supported} {texts.formats}</p>
                 {/if}
+                {#if failure.format === 'AAC'}<p>{texts.aacHelp}</p>{/if}
                 <details>
                   <summary>{texts.technicalDetails}</summary>
                   <code>{failure.reason}: {failure.detail}</code>

@@ -13,8 +13,6 @@
   !insertmacro ${ACTION} "aifc"
   !insertmacro ${ACTION} "flac"
   !insertmacro ${ACTION} "m4a"
-  !insertmacro ${ACTION} "m4b"
-  !insertmacro ${ACTION} "mp4"
   !insertmacro ${ACTION} "mp3"
   !insertmacro ${ACTION} "ogg"
   !insertmacro ${ACTION} "oga"

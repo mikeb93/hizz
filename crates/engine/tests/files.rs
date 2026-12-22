@@ -53,7 +53,7 @@ struct Format {
     lossless: bool,
 }
 
-const FORMATS: [Format; 8] = [
+const FORMATS: [Format; 7] = [
     Format {
         suffix: ".wav",
         container: "WAV",
@@ -77,12 +77,6 @@ const FORMATS: [Format; 8] = [
         container: "MP4",
         codec: "ALAC",
         lossless: true,
-    },
-    Format {
-        suffix: "-aac.m4a",
-        container: "MP4",
-        codec: "AAC",
-        lossless: false,
     },
     Format {
         suffix: "-vorbis.ogg",
@@ -177,13 +171,7 @@ fn tone_starts(path: &Path) -> Vec<usize> {
 
 #[test]
 fn the_time_axis_starts_where_the_audio_starts() {
-    for name in [
-        "start.wav",
-        "start.mp3",
-        "start-aac.m4a",
-        "start-vorbis.ogg",
-        "start-1.opus",
-    ] {
+    for name in ["start.wav", "start.mp3", "start-vorbis.ogg", "start-1.opus"] {
         let Some(path) = file(name) else { continue };
         let starts = tone_starts(&path);
         assert_eq!(starts.len(), 1, "{name}: {starts:?}");
@@ -231,7 +219,6 @@ fn jumping_ends_up_at_the_right_position() {
         ("sweep.aiff", 0.0),
         ("sweep.flac", 0.0),
         ("sweep-alac.m4a", 0.0),
-        ("sweep-aac.m4a", 1e-4),
         ("sweep-vorbis.ogg", 1e-4),
         ("sweep.mp3", 1e-4),
         ("sweep.opus", 2e-2),
@@ -320,23 +307,16 @@ fn problems_are_told_apart() {
         ("broken-not-audio.flac", DecodeError::Unsupported(None)),
         ("unsupported.wv", unsupported("WavPack")),
         ("unsupported-ac3.mp4", unsupported("AC-3")),
+        ("unsupported-aac.m4a", unsupported("AAC")),
+        ("unsupported-aac.aac", unsupported("AAC")),
         (
-            "unsupported-surround.m4a",
-            unsupported("AAC with 6 channels"),
+            "unsupported-surround.opus",
+            unsupported("Opus with 6 channels"),
         ),
         ("no-audio.mp4", DecodeError::NoAudioTrack),
     ] {
         let Some(path) = file(name) else { return };
         assert_eq!(analyse(&path).err(), Some(expected), "{name}");
-    }
-    // Only the macOS version of ffmpeg can create these.
-    for profile in ["4", "28", "hidden"] {
-        let path = file("no-audio.mp4").unwrap();
-        let path = path.with_file_name(format!("unsupported-heaac-{profile}.m4a"));
-        if path.exists() {
-            let error = analyse(&path).err();
-            assert_eq!(error, Some(unsupported("HE-AAC")), "{profile}");
-        }
     }
     let missing = analyse("does-not-exist.wav".as_ref()).err();
     assert_eq!(missing, Some(DecodeError::NotFound));
