@@ -106,8 +106,10 @@ export function buildStorePackage({ isSigned }) {
     add('com.apple.application-identifier', identity.app);
     add('com.apple.developer.team-identifier', identity.team);
   }
-  // The App Store rejects files that are marked as downloaded, such as the profile.
+  // The App Store rejects files that are marked as downloaded or that not every user can read.
+  // Both happens with the profile.
   run('xattr', ['-cr', APP]);
+  run('chmod', ['-R', 'a+rX', APP]);
   run('codesign', ['--force', '--sign', signer, '--options', 'runtime', '--entitlements', entitlements, APP]);
   run('codesign', ['--verify', '--deep', '--strict', APP]);
 
