@@ -1,6 +1,6 @@
 // Packages for macOS. Both run on Intel and Apple Silicon.
 
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, read, ROOT, run, tauriBuild, version } from './project.mjs';
 
@@ -30,6 +30,13 @@ function environment(name) {
   return value;
 }
 
+/** Path from a variable. Reports a wrong one before the long build, not after it. */
+function environmentFile(name) {
+  const path = environment(name);
+  if (!existsSync(path)) throw new Error(`${name}: there is no file ${path}`);
+  return path;
+}
+
 function build(variant, bundle, settings, args = []) {
   run('rustup', ['target', 'add', 'aarch64-apple-darwin', 'x86_64-apple-darwin']);
   // Every upload to the App Store needs a new build number.
@@ -44,7 +51,8 @@ function build(variant, bundle, settings, args = []) {
 export function buildDmg({ isSigned }) {
   if (isSigned) {
     // With these variables, Tauri has the app checked by Apple.
-    ['APPLE_API_ISSUER', 'APPLE_API_KEY', 'APPLE_API_KEY_PATH'].forEach(environment);
+    ['APPLE_API_ISSUER', 'APPLE_API_KEY'].forEach(environment);
+    environmentFile('APPLE_API_KEY_PATH');
   }
   // Signed ad hoc for tests, otherwise Macs with Apple Silicon refuse to start it.
   const signingIdentity = isSigned ? certificate(DEVELOPER_ID) : '-';
@@ -83,7 +91,7 @@ function readProfile(path) {
 
 /** PKG for the Mac App Store. Without certificates it only shows that all steps work. */
 export function buildStorePackage({ isSigned }) {
-  const profile = isSigned ? environment('APPLE_PROVISIONING_PROFILE_PATH') : undefined;
+  const profile = isSigned ? environmentFile('APPLE_PROVISIONING_PROFILE_PATH') : undefined;
   const signer = isSigned ? certificate(STORE_APP) : '-';
   const installerSigner = isSigned ? certificate(STORE_INSTALLER) : undefined;
   mkdirSync(join(ROOT, 'target'), { recursive: true });
