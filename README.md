@@ -109,6 +109,8 @@ The version from the website will be free. If you like it, you will be able to s
 
 Hizz analyses everything on your computer. Your audio is never uploaded, and there is no account, no tracking and no telemetry.
 
+The version from the website can look for updates once a day, but it asks you first. Say no, and it only looks when you click "Check for updates". The request contains nothing about you or your files, and every update has to carry a valid signature before it is installed. The version for the Mac App Store leaves updates to the store.
+
 ## Shortcuts
 
 | Keys | What they do |
