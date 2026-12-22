@@ -26,7 +26,7 @@
 
   async function support() {
     try {
-      await openSupportPage();
+      await openSupportPage(language);
       visible = false;
     } catch {
       failed = true;

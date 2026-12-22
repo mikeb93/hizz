@@ -35,6 +35,6 @@ export function silenceSupport(): Promise<void> {
   return invoke('silence_support');
 }
 
-export function openSupportPage(): Promise<void> {
-  return invoke('open_support_page');
+export function openSupportPage(language: Language): Promise<void> {
+  return invoke('open_support_page', { language });
 }

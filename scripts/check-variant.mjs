@@ -10,7 +10,7 @@ const TRACES = [
   'count_file',
   'silence_support',
   'open_support_page',
-  '#support-page',
+  'en.html#download',
   'support.json',
   'voluntary payment',
   'freiwillige Zahlung',

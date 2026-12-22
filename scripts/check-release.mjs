@@ -16,9 +16,13 @@ const npmVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).
 if (npmVersion !== version) {
   problems.push(`package.json has version ${npmVersion}, Cargo.toml has ${version}`);
 }
-const { protocol, hostname, pathname } = new URL(config.bundle.homepage);
-if (hostname === 'example.com') {
-  problems.push('"homepage" in src-tauri/tauri.conf.json is still a placeholder');
+const { homepage } = config.bundle;
+const { protocol, pathname } = new URL(homepage);
+// The support notice in the app leads there, so publish the website before the release.
+for (const page of [homepage, `${homepage}en.html`]) {
+  const answer = await fetch(page, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  // Only a warning, because the website needs the packages before it can go online.
+  if (!answer?.ok) console.log(`::warning::${page} is not online (${answer?.status ?? 'no answer'})`);
 }
 // The app adds the part of the page to the address.
 if (protocol !== 'https:' || !pathname.endsWith('/')) {
