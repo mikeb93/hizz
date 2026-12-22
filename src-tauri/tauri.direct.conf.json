@@ -2,7 +2,7 @@
   "plugins": {
     "updater": {
       "endpoints": ["https://hizz.mike-sommer.de/updates/latest.json"],
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE1QTNDOUI5OTkxNjA3OUQKUldTZEJ4YVp1Y21qRlVMKzZwUWk4bUVMWjU0ZDBlME8rRENMblB6VkVVWk44elVRdnU2S0ZKdlcK",
       "requireSignedVersion": true
     }
   }
