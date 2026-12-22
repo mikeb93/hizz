@@ -176,6 +176,14 @@ cargo deny check          # licences and security advisories of all packages
 
 </details>
 
+## Licence
+
+The code is available under the [Mozilla Public License 2.0](LICENSE). In short: you can use, change and share it, also commercially. If you pass on a version with changes to files from this project, those files have to stay open under the same licence.
+
+**The name "Hizz" and the app icon are not included.** All rights to them are reserved. You can build Hizz with them for yourself, but if you publish a changed version, please give it a name and an icon of its own.
+
+The packages Hizz is built with have their own licences. The app lists them in the "Display" panel.
+
 ## Why "Hizz"?
 
 Hiss + Hz. And who hisses? Exactly.
