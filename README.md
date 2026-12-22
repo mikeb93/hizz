@@ -138,6 +138,7 @@ crates/engine/   decoding, FFT, cache, colours
 src-tauri/       window, menus, dialogs, settings
 ui/              axes, controls, export
 testdata/        script that creates synthetic test files
+website/         pages of hizz.mike-sommer.de
 ```
 
 Is it fast? On a Mac with Apple Silicon, five minutes of stereo FLAC take about 0.3 seconds and three hours about 9 seconds, with the whole app staying below 270 MB of memory.

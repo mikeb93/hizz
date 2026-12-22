@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hizz: Spektrogramme von Audiodateien</title>
+    <meta name="description" content="Datei rein, Spektrogramm raus. Gratis für macOS, Windows und Linux." />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="loud">
+      <header class="wrap">
+        <a class="brand" href="index.html"><img src="icon.png" width="44" height="44" alt="" />Hizz</a
+        ><a href="#download">Download</a><a href="en.html" hreflang="en" lang="en">English</a>
+      </header>
+    </div>
+    <main>
+      <div class="loud">
+        <div class="wrap intro">
+          <h1>Schau dir an, wie deine Musik aussieht</h1>
+          <div>
+            <p>Datei rein, Spektrogramm raus. Gratis für Mac, Windows und Linux.</p>
+            <a class="button" href="#download">Hol dir Hizz</a>
+          </div>
+        </div>
+      </div>
+      <div class="straddle">
+        <section class="wrap" aria-label="Probier’s aus">
+          <div class="demo">
+            <div class="top">
+              <strong>Probier’s aus</strong>
+              <fieldset class="maps" aria-label="Farbtabelle">
+                <label
+                  ><input type="radio" name="map" value="inferno" checked /><i data-map="inferno"></i
+                  >Inferno</label
+                ><label><input type="radio" name="map" value="magma" /><i data-map="magma"></i>Magma</label
+                ><label
+                  ><input type="radio" name="map" value="viridis" /><i data-map="viridis"></i>Viridis</label
+                ><label
+                  ><input type="radio" name="map" value="grey" /><i data-map="grey"></i>Graustufen</label
+                >
+              </fieldset>
+            </div>
+            <div class="plot">
+              <div class="yaxis">
+                <span style="top: 100%">0 kHz</span><span style="top: 77.32%">5 kHz</span
+                ><span style="top: 54.65%">10 kHz</span><span style="top: 31.97%">15 kHz</span
+                ><span style="top: 9.3%">20 kHz</span>
+              </div>
+              <div
+                class="stage"
+                id="stage"
+                tabindex="0"
+                role="application"
+                aria-label="Spektrogramm zum Messen. Mit den Pfeiltasten bewegen, mit der Eingabetaste einen Punkt setzen."
+              >
+                <canvas></canvas><svg aria-hidden="true"></svg>
+              </div>
+              <div class="xaxis">
+                <span style="left: 16.67%">2 s</span><span style="left: 33.33%">4 s</span
+                ><span style="left: 50%">6 s</span><span style="left: 66.67%">8 s</span
+                ><span style="left: 83.33%">10 s</span>
+              </div>
+            </div>
+            <dl class="read">
+              <div>
+                <dt>Zeiger</dt>
+                <dd id="read-pointer">–</dd>
+              </div>
+              <div>
+                <dt>Punkt A</dt>
+                <dd id="read-a">–</dd>
+              </div>
+              <div>
+                <dt>Punkt B</dt>
+                <dd id="read-b">–</dd>
+              </div>
+              <div>
+                <dt>Von A nach B</dt>
+                <dd id="read-diff">–</dd>
+              </div>
+            </dl>
+            <p class="hint">
+              Drüberfahren zum Messen, klicken zum Festhalten. Siehst du die Kante bei 16 kHz? So was
+              hinterlässt MP3 gern.
+            </p>
+          </div>
+        </section>
+      </div>
+      <section class="orange">
+        <div class="wrap uses">
+          <div>
+            <h3>Reinziehen</h3>
+            <p>WAV, AIFF, FLAC, ALAC, MP3, Vorbis oder Opus. Hizz frisst fast alles, nur kein AAC.</p>
+          </div>
+          <div>
+            <h3>Nachmessen</h3>
+            <p>Reinzoomen, zwei Punkte setzen, Abstand ablesen.</p>
+          </div>
+          <div>
+            <h3>Mitnehmen</h3>
+            <p>Als PNG bis 4K speichern oder einfach kopieren.</p>
+          </div>
+        </div>
+      </section>
+      <section class="wine">
+        <div class="wrap">
+          <div class="head"><h2>So sieht das Ganze aus</h2></div>
+          <img
+            class="shot"
+            src="app-de.webp"
+            width="2000"
+            height="1267"
+            loading="lazy"
+            alt="Hizz mit dem Spektrogramm einer Stereodatei, zwei gesetzten Messpunkten und den Einstellungen für Analyse und Ansicht"
+          />
+          <dl class="facts">
+            <div>
+              <dt>Flott</dt>
+              <dd>Fünf Minuten FLAC sind auf einem M-Mac in unter einer Sekunde fertig.</dd>
+            </div>
+            <div>
+              <dt>Privat</dt>
+              <dd>Deine Dateien bleiben auf deinem Rechner.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+      <section class="plum" id="download">
+        <div class="wrap">
+          <div class="head">
+            <div>
+              <h2>Hol dir Hizz</h2>
+              <p>Hizz kostet nichts. Wenn du es magst, freu ich mich über deine Unterstützung.</p>
+            </div>
+            <svg class="snake" viewBox="165 330 730 460" aria-hidden="true">
+              <defs>
+                <linearGradient id="s" gradientUnits="userSpaceOnUse" x1="190" y1="0" x2="800" y2="0">
+                  <stop offset="0" stop-color="#c0409a" />
+                  <stop offset=".3" stop-color="#dd4f55" />
+                  <stop offset=".6" stop-color="#f0701f" />
+                  <stop offset=".85" stop-color="#fbb41a" />
+                  <stop offset="1" stop-color="#fcf08a" />
+                </linearGradient>
+              </defs>
+              <g fill="url(#s)">
+                <rect x="172" y="484" width="54" height="153" rx="27" />
+                <rect x="238" y="430" width="54" height="156" rx="27" />
+                <rect x="304" y="431" width="54" height="181" rx="27" />
+                <rect x="370" y="510" width="54" height="233" rx="27" />
+                <rect x="436" y="641" width="54" height="133" rx="27" />
+                <rect x="502" y="506" width="54" height="250" rx="27" />
+                <path d="M565.84 420H622V580a28.08 28.08 0 0 1-56.16 0z" />
+              </g>
+              <path
+                d="M762 426h67l41-37m-41 37l41 37"
+                fill="none"
+                stroke="#64dcc8"
+                stroke-width="28"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <ellipse cx="676" cy="420" rx="110" ry="78" fill="url(#s)" />
+              <circle cx="702" cy="398" r="20.5" fill="#14161c" />
+            </svg>
+          </div>
+          <fieldset>
+            <legend>Was hast du?</legend>
+            <div class="os">
+              <label
+                ><input
+                  type="radio"
+                  name="os"
+                  id="os-macos"
+                  value="macos"
+                  data-file="Hizz-{{version}}-macos.dmg"
+                  checked
+                /><b>macOS</b>ab Version 12, Intel und Apple Silicon, {{macos.size}} MB</label
+              ><label
+                ><input
+                  type="radio"
+                  name="os"
+                  id="os-windows"
+                  value="windows"
+                  data-file="Hizz-{{version}}-windows-x64-setup.exe"
+                /><b>Windows</b>ab Version 10 (22H2), 64 Bit, {{windows.size}} MB</label
+              ><label
+                ><input
+                  type="radio"
+                  name="os"
+                  id="os-linux"
+                  value="linux"
+                  data-file="Hizz-{{version}}-linux-amd64.deb"
+                /><b>Linux</b>DEB, ab Ubuntu 22.04, 64 Bit, {{linux.size}} MB</label
+              >
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Was gibst du?</legend>
+            <div class="pay">
+              <button class="button" type="button" data-amount="">Kostenlos</button
+              ><a
+                class="button"
+                href="https://paypal.me/mba1993/1.99EUR"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-amount="1.99"
+                >1,99 €</a
+              ><a
+                class="button"
+                href="https://paypal.me/mba1993/3EUR"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-amount="3"
+                >3 €</a
+              ><a
+                class="button"
+                href="https://paypal.me/mba1993/5EUR"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-amount="5"
+                >5 €</a
+              >
+            </div>
+          </fieldset>
+          <p class="note">Du bekommst immer dieselbe App. Bei einem Betrag geht noch PayPal auf.</p>
+          <p class="note" data-hint="windows" hidden>
+            Windows meckert beim ersten Start, weil Hizz nicht signiert ist. Klick auf „Weitere
+            Informationen“, dann auf „Trotzdem ausführen“.
+          </p>
+          <p class="status" id="status" role="status"></p>
+          <details>
+            <summary>Prüfsummen (SHA-256)</summary>
+            <dl>
+              <dt>Hizz-{{version}}-macos.dmg</dt>
+              <dd>{{macos.sha256}}</dd>
+              <dt>Hizz-{{version}}-windows-x64-setup.exe</dt>
+              <dd>{{windows.sha256}}</dd>
+              <dt>Hizz-{{version}}-linux-amd64.deb</dt>
+              <dd>{{linux.sha256}}</dd>
+            </dl>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a href="hilfe.html">Hilfe</a><a href="impressum.html">Impressum</a
+        ><a href="datenschutz.html">Datenschutz</a>
+        <p>
+          Keine Cookies, kein Tracking. Die Open-Source-Lizenzen findest du in der App unter „Darstellung“.
+        </p>
+      </div>
+    </footer>
+    <script type="application/json" id="demo-texts">
+      { "locale": "de-DE" }
+    </script>
+    <script type="application/json" id="download-texts">
+      {
+        "free": "Download läuft. Viel Spaß!",
+        "paid": "Download läuft, PayPal ist im neuen Tab. Danke dir!",
+        "again": "Nichts passiert? Nochmal laden",
+        "root": ""
+      }
+    </script>
+    <script src="demo-data.js"></script>
+    <script src="demo.js"></script>
+    <script src="download.js"></script>
+  </body>
+</html>
