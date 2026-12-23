@@ -178,6 +178,14 @@ cargo deny check          # licences and security advisories of all packages
 
 </details>
 
+## Made with AI
+
+Hizz was developed with the help of AI. Large parts of the code, the tests and the texts, this page included, were written by AI tools. Mike decides what gets built and what is released.
+
+Automated tests run on macOS, Windows and Linux, but like any software, Hizz can still contain mistakes. If something looks wrong, please [open an issue](https://github.com/mikeb93/hizz/issues).
+
+The app itself contains no AI. The spectrogram and all readings are calculated from your file, on your computer.
+
 ## Licence
 
 The code is available under the [Mozilla Public License 2.0](LICENSE). In short: you can use, change and share it, also commercially. If you pass on a version with changes to files from this project, those files have to stay open under the same licence.
