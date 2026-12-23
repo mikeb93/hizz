@@ -1,4 +1,5 @@
-// Prints the SQL that stores how often the packages were downloaded from GitHub.
+// Prints the SQL that creates all tables of website/_worker.js and stores how often the packages
+// were downloaded from GitHub.
 //
 // Usage: gh api --paginate --slurp repos/<owner>/<name>/releases | node scripts/website-downloads.mjs
 //
@@ -14,7 +15,10 @@ export const TABLES = `CREATE TABLE IF NOT EXISTS website_downloads (
   month TEXT NOT NULL, system TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (month, system));
 CREATE TABLE IF NOT EXISTS github_downloads (
   month TEXT NOT NULL, system TEXT NOT NULL, total INTEGER NOT NULL, checked TEXT NOT NULL,
-  PRIMARY KEY (month, system));`;
+  PRIMARY KEY (month, system));
+CREATE TABLE IF NOT EXISTS app_reports (
+  month TEXT NOT NULL, kind TEXT NOT NULL, system TEXT NOT NULL, count INTEGER NOT NULL,
+  PRIMARY KEY (month, kind, system));`;
 
 /**
  * Adds up the downloads of all releases. website.yml loads every file of a release when it

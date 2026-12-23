@@ -44,6 +44,37 @@ test('counts every download once and nothing else', async () => {
   expect(await counted('/downloads/other.txt')).toEqual([]);
 });
 
+test('counts a new installation as active as well and stores nothing else', async () => {
+  const month = new Date().toISOString().slice(0, 7);
+  const report = async (address: string, method = 'POST') => {
+    const values: string[] = [];
+    const DB = {
+      prepare: () => ({
+        bind: (...bound: string[]) => ({ run: async () => void values.push(...bound) }),
+      }),
+    };
+    const env = { ASSETS: { fetch: async () => new Response('page') }, DB };
+    const response = await worker.fetch(new Request(site + address, { method }), env, { waitUntil: () => {} });
+    return { status: response.status, values };
+  };
+  expect(await report('/count/new/linux')).toEqual({
+    status: 204,
+    values: [month, 'new', 'linux', month, 'active', 'linux'],
+  });
+  expect(await report('/count/active/macos')).toEqual({ status: 204, values: [month, 'active', 'macos'] });
+
+  expect((await report('/count/new/linux', 'GET')).values).toEqual([]);
+  expect((await report('/count/new/other')).values).toEqual([]);
+  expect((await report('/count/new/linux/more')).values).toEqual([]);
+});
+
+test('tells the app to try again if the database does not work', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const env = { ASSETS: { fetch: async () => new Response('page') } };
+  const request = new Request(`${site}/count/new/macos`, { method: 'POST' });
+  expect((await worker.fetch(request, env, { waitUntil: () => {} })).status).toBe(503);
+});
+
 test('delivers downloads without a working database', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const broken = {
@@ -69,9 +100,20 @@ test('shows the numbers only with the password', async () => {
     { month: '2020-01', system: 'macos', total: 1000, checked },
     { month, system: 'macos', total: 1030, checked },
   ];
+  const app = [
+    { month: '2020-01', kind: 'new', system: 'macos', count: 7 },
+    { month: '2020-01', kind: 'active', system: 'macos', count: 7 },
+    { month, kind: 'new', system: 'windows', count: 2 },
+    { month, kind: 'active', system: 'windows', count: 2 },
+    { month, kind: 'active', system: 'macos', count: 6 },
+  ];
   const DB = {
     prepare: () => ({}),
-    batch: async () => [{ results: [{ month, system: 'linux', count: 4 }] }, { results: github }],
+    batch: async () => [
+      { results: [{ month, system: 'linux', count: 4 }] },
+      { results: github },
+      { results: app },
+    ],
   };
   const open = async (password: string | undefined, given?: string) => {
     const headers = given === undefined ? undefined : { Authorization: `Basic ${btoa(`me:${given}`)}` };
@@ -88,7 +130,10 @@ test('shows the numbers only with the password', async () => {
   expect(response.status).toBe(200);
   const numbers = [...(await response.text()).matchAll(/<dd>(.+?)<\/dd>/g)].map((match) => match[1]);
   // The total of GitHub in the month before is not counted again.
-  expect(numbers).toEqual(['34', '34', '1,034']);
+  expect(numbers.slice(0, 3)).toEqual(['34', '34', '1,034']);
+  expect(numbers.slice(3, 6)).toEqual(['2', '2', '9']);
+  // This month and the last one. There is no total of active installations.
+  expect(numbers.slice(6)).toEqual(['8', '0']);
 });
 
 test('leaves out what the workflow of the website downloads from GitHub', () => {

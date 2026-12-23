@@ -1,7 +1,8 @@
 name: Website downloads
 
 # Stores once a day how often the packages were downloaded from GitHub. Together with the
-# downloads from the website, they are on its private page /stats. The first run creates the tables.
+# downloads from the website, they are on its private page /stats. Every run creates
+# missing tables, also the one for the reports of the app.
 #
 # This is separate from website.yml, because GitHub pauses scheduled workflows after 60 days
 # without activity in the repository. The page then asks to start it again.
