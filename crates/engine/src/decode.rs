@@ -21,6 +21,7 @@ use symphonia::core::units::{TimeBase, Timestamp};
 use symphonia_adapter_libopus::OpusDecoder;
 
 use crate::identify;
+use crate::matroska;
 use crate::mp4;
 
 /// Files with more channels are most likely damaged and would need too much memory.
@@ -37,6 +38,8 @@ const MAX_PRIMING: i64 = 8192;
 const WARM_UP_SECONDS: f64 = 0.25;
 /// Matroska rounds its time stamps, usually to milliseconds. The sum of two such errors.
 const ROUNDING_SECONDS: f64 = 0.002;
+/// Blocks read after a jump at most until two of them have matching time stamps.
+const MAX_UNCONFIRMED: u32 = 4;
 
 /// Why a file could not be opened or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +116,11 @@ pub struct Decoder {
     detects_gaps: bool,
     /// Time stamps are rounded and the length of packets can be missing.
     coarse_times: bool,
+    /// Single time stamps can be wrong. ffmpeg writes such files where Vorbis changes from long
+    /// to short blocks.
+    doubtful_times: bool,
+    /// Blocks left out since a jump and the end of the last one, if time stamps are doubtful.
+    unconfirmed: (u32, i64),
     /// End of the first block. If all blocks have the same length, it tells where the others
     /// begin, more precisely than rounded time stamps.
     first_end: i64,
@@ -129,6 +137,8 @@ pub struct Decoder {
     /// A new recording has begun and its time stamps start again.
     new_part: bool,
     silence: u64,
+    /// Time stamp of the last packet.
+    last_ticks: i64,
     /// Decoded block that waits until the silence before it has been returned.
     held: Option<Vec<Vec<f32>>>,
     skipped_packets: u64,
@@ -164,6 +174,7 @@ impl Decoder {
         open: impl Fn() -> Result<Box<dyn MediaSource>, DecodeError>,
         extension: Option<&str>,
     ) -> Result<Self, DecodeError> {
+        let open = || Ok::<_, DecodeError>(matroska::with_exact_times(open()?)?);
         let read = |source| guarded(|| Self::from_format(probe(source, extension)));
         let mut decoder = match read(open()?) {
             // Some readers look at the end of the file first and give up if it is missing.
@@ -240,6 +251,8 @@ impl Decoder {
             time_base: track.time_base,
             detects_gaps,
             coarse_times,
+            doubtful_times: coarse_times && info.codec == "Vorbis",
+            unconfirmed: (0, 0),
             first_end: 0,
             format,
             decoder,
@@ -250,6 +263,7 @@ impl Decoder {
             first_part: None,
             new_part: false,
             silence: 0,
+            last_ticks: 0,
             held: None,
             skipped_packets: 0,
             packet_bytes: 0,
@@ -330,6 +344,12 @@ impl Decoder {
             }
             let start = self.start_of(&packet, frames);
             let Some(position) = self.position else {
+                let (count, end) = self.unconfirmed;
+                let is_confirmed = count > 0 && (start - end).abs() <= self.rounding();
+                if self.doubtful_times && !is_confirmed && count < MAX_UNCONFIRMED {
+                    self.unconfirmed = (count + 1, start + frames as i64);
+                    continue;
+                }
                 let start = self.align(start, frames);
                 // First block after a jump. Samples before the start do not count.
                 let early = (-start).clamp(0, frames as i64) as usize;
@@ -343,7 +363,12 @@ impl Decoder {
                 return Ok(true);
             };
             let gap = start - position as i64;
-            let tolerance = (frames as i64 / 2).max(self.rounding());
+            let tolerance = if self.doubtful_times {
+                // Wrong time stamps are off by less than this, a missing packet by more.
+                (frames as i64 * 7 / 8).max(self.rounding())
+            } else {
+                (frames as i64 / 2).max(self.rounding())
+            };
             if self.detects_gaps && gap > tolerance && gap as u64 <= self.max_gap() {
                 self.skipped_packets += 1;
                 self.silence = gap as u64;
@@ -383,6 +408,7 @@ impl Decoder {
         guarded(|| Ok(self.format.seek(SeekMode::Accurate, to)?))?;
         self.decoder.reset();
         self.position = None;
+        self.unconfirmed = (0, 0);
         self.silence = 0;
         self.held = None;
         Ok(())
@@ -476,6 +502,7 @@ impl Decoder {
             match result? {
                 Ok(Some(packet)) if packet.track_id == self.track_id => {
                     self.packet_bytes += packet.data.len() as u64;
+                    self.last_ticks = packet.pts.get();
                     return Ok(Some(packet));
                 }
                 Ok(Some(_)) => {}
@@ -487,10 +514,36 @@ impl Decoder {
                 }
                 Err(_) => {
                     self.skipped_packets += 1;
-                    return Ok(None);
+                    if !self.jump_over_damage() {
+                        return Ok(None);
+                    }
                 }
             }
         }
+    }
+
+    /// Continues after a damaged part of a Matroska file. Its reader cannot find the next
+    /// packet by itself, but the file has a list of points to jump to.
+    ///
+    /// Returns `false` if there is nothing left to read.
+    fn jump_over_damage(&mut self) -> bool {
+        let Some(base) = self.time_base.filter(|_| self.coarse_times) else {
+            return false;
+        };
+        let second = i64::from(base.denom.get()) / i64::from(base.numer.get());
+        let longest = MAX_GAP_SECONDS.saturating_mul(second);
+        let mut distance = (second / 4).max(1);
+        while distance < longest {
+            let to = SeekTo::Timestamp {
+                ts: Timestamp::new(self.last_ticks.saturating_add(distance)),
+                track_id: self.track_id,
+            };
+            if guarded(|| Ok(self.format.seek(SeekMode::Accurate, to)?)).is_ok() {
+                return true;
+            }
+            distance = distance.saturating_mul(2);
+        }
+        false
     }
 
     /// Returns the number of samples per channel, or `None` for a damaged packet.

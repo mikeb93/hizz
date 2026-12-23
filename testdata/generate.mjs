@@ -194,8 +194,10 @@ const matroska = {
 };
 if (hasLibvorbis) matroska.vorbis = 'format-48000-stereo-vorbis.ogg';
 for (const [codec, source] of Object.entries(matroska)) encode(source, `format-${codec}.mka`, ['-c', 'copy']);
-for (const ending of ['flac', 'mp2', 'mp3', 'opus']) encode(`sweep.${ending}`, `sweep-${ending}.mka`, ['-c', 'copy']);
-encode('sweep-vorbis.ogg', 'sweep-vorbis.mka', ['-c', 'copy']);
+// Matroska has one point to jump to per cluster. Usually they are 5 seconds apart.
+const clusters = ['-c', 'copy', '-cluster_time_limit', '500'];
+for (const ending of ['flac', 'mp2', 'mp3', 'opus']) encode(`sweep.${ending}`, `sweep-${ending}.mka`, clusters);
+encode('sweep-vorbis.ogg', 'sweep-vorbis.mka', clusters);
 if (hasLibvorbis) encode('start-vorbis.ogg', 'start-vorbis.mka', ['-c', 'copy']);
 encode('start-1.opus', 'start-opus.mka', ['-c', 'copy']);
 
