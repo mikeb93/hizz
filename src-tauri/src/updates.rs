@@ -1,7 +1,7 @@
 //! Looks for new versions and installs them. Only part of the version from the website.
 //!
-//! This is the only place where the app uses the network. It makes no request unless the user
-//! has agreed to a daily one or asks for it.
+//! Makes no request unless the user has agreed to a daily one or asks for it. Apart from this,
+//! only `statistics.rs` uses the network.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
-use crate::storage;
+use crate::storage::SharedFile;
 
 const DAY: u64 = 24 * 60 * 60;
 /// For a connection that does not answer. A slow one may take as long as it needs.
@@ -38,27 +38,20 @@ impl Choice {
 }
 
 pub struct Updates {
-    path: PathBuf,
-    /// Taken while the file is changed.
-    file: Mutex<()>,
+    file: SharedFile<Choice>,
     found: Mutex<Option<Update>>,
 }
 
 impl Updates {
     pub fn new(path: PathBuf) -> Self {
         Self {
-            path,
-            file: Mutex::default(),
+            file: SharedFile::new(path),
             found: Mutex::default(),
         }
     }
 
-    /// Always read from the file, because another window can be a process of its own.
     fn choice(&self) -> Choice {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
+        self.file.read()
     }
 
     fn found(&self) -> MutexGuard<'_, Option<Update>> {
@@ -66,10 +59,7 @@ impl Updates {
     }
 
     fn change(&self, change: impl FnOnce(&mut Choice)) -> Result<(), &'static str> {
-        let _guard = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut choice = self.choice();
-        change(&mut choice);
-        storage::write_json(&self.path, &choice).map_err(|_| "choice not stored")
+        self.file.change(change).map_err(|_| "choice not stored")
     }
 }
 

@@ -6,6 +6,8 @@ mod commands;
 mod menu;
 mod session;
 mod settings;
+#[cfg(variant = "direct")]
+mod statistics;
 mod storage;
 #[cfg(variant = "direct")]
 mod support;
@@ -76,6 +78,12 @@ fn main() {
             updates::look_for_update,
             #[cfg(all(variant = "direct", not(target_os = "linux")))]
             updates::install_update,
+            #[cfg(variant = "direct")]
+            statistics::statistics_choice,
+            #[cfg(variant = "direct")]
+            statistics::allow_statistics,
+            #[cfg(variant = "direct")]
+            statistics::report_use,
             #[cfg(feature = "self-test")]
             commands::finish_test,
             #[cfg(feature = "self-test")]
@@ -124,6 +132,8 @@ fn main() {
             app.manage(support::Support::load(folder.join("support.json")));
             #[cfg(variant = "direct")]
             app.manage(updates::Updates::new(folder.join("updates.json")));
+            #[cfg(variant = "direct")]
+            app.manage(statistics::Statistics::new(folder.join("statistics.json")));
             #[cfg(target_os = "macos")]
             menu::show(app.handle(), settings.language)?;
             let theme = theme_override().or(commands::theme_of(settings.theme));

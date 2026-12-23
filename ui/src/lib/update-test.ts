@@ -1,4 +1,4 @@
-// Clicks through the updates like a person would. Only part of the builds that
+// Clicks through the updates and the statistics like a person would. Only part of the builds that
 // scripts/test-updates.mjs creates. That script plays the server and checks the requests.
 
 import { finishTest, testPlan } from './backend';
@@ -28,15 +28,31 @@ function click(name: RegExp) {
   button.click();
 }
 
+const STATISTICS = /counted anonymously|anonym mitgezählt/;
+
+/** Declines updates, which brings up the question about the statistics. */
+async function declineUpdates() {
+  await until('question', () => /look for a new version|nach einer neuen Version/.test(text()));
+  await sleep(SILENCE);
+  click(/^\s*(No|Nein)\s*$/);
+  await until('question about statistics', () => STATISTICS.test(text()));
+  await sleep(SILENCE);
+}
+
 const plans: Record<string, () => Promise<void>> = {
   async decline() {
-    await until('question', () => /look for a new version|nach einer neuen Version/.test(text()));
-    await sleep(SILENCE);
+    await declineUpdates();
     click(/^\s*(No|Nein)\s*$/);
     await until('no notice', () => !notice());
     await sleep(SILENCE);
   },
-  async declined() {
+  async count() {
+    await declineUpdates();
+    click(/^\s*(Yes, count|Ja, mitzählen)/);
+    await until('no notice', () => !notice());
+    await sleep(SILENCE);
+  },
+  async decided() {
     await sleep(SILENCE);
     if (notice()) throw new Error(`asked again: ${text()}`);
   },

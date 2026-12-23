@@ -108,9 +108,13 @@ The installer for Windows is not signed, so Windows shows a warning at the first
 
 ## Your files stay yours
 
-Hizz analyses everything on your computer. Your audio is never uploaded, and there is no account, no tracking and no telemetry.
+Hizz analyses everything on your computer. Your audio is never uploaded, and there is no account and no tracking.
 
-The downloaded version can look for updates once a day, but it asks you first. Say no, and it only looks when you click "Check for updates". The request contains nothing about you or your files, and every update has to carry a valid signature before it is installed. The version for the Mac App Store leaves updates to the store.
+The downloaded version can look for updates once a day, but it asks you first. Say no, and it only looks when you click "Check for updates". The request contains nothing about you or your files, and every update has to carry a valid signature before it is installed.
+
+From version 1.1, it also asks whether your installation may be counted. If you agree, it reports your operating system once a month, and whether it is new. Only sums are stored, without an ID number, and you can change your mind under "Display".
+
+The version for the Mac App Store does neither.
 
 ## Shortcuts
 

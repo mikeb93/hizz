@@ -1,5 +1,6 @@
 // Tests updates with the real app: an old version, a new one, and a server on this computer that
-// also offers forged updates. Uses keys that only exist for this test.
+// also offers forged updates. Uses keys that only exist for this test. The server also plays the
+// counter for installations.
 //
 // Usage: npm run test:updates
 //
@@ -7,7 +8,7 @@
 // app only announces updates, so nothing is installed there.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { archiveApp } from './package-macos.mjs';
@@ -119,9 +120,12 @@ const available = offers();
 
 let requests = [];
 let current = available[0];
+let counterWorks = true;
 const server = createServer((request, response) => {
   requests.push(request.url);
-  if (request.url === '/latest.json') {
+  if (request.url.startsWith('/count/')) {
+    response.writeHead(counterWorks && request.method === 'POST' ? 204 : 503).end();
+  } else if (request.url === '/latest.json') {
     const count = requests.filter((url) => url === request.url).length;
     current = available[Math.min(count, available.length) - 1];
     const { entry } = current;
@@ -141,6 +145,7 @@ async function play(plan, folder) {
     SELF_TEST_PLAN: plan,
     SELF_TEST_VERSION: OLD,
     SELF_TEST_FOLDER: join(FOLDER, folder),
+    SELF_TEST_SERVER: `http://localhost:${PORT}/count/`,
   };
   const app = spawn(program, [], { env, stdio: 'inherit' });
   // The system pauses the UI while its window is hidden, so the app cannot stop itself then.
@@ -180,8 +185,25 @@ async function newVersionRuns() {
 try {
   expect('the user declines', await play('decline', 'declined'), 0);
   expect('no request before and after declining', requests, []);
-  expect('the app starts again', await play('declined', 'declined'), 0);
+  expect('the app starts again', await play('decided', 'declined'), 0);
   expect('no question and no request after a restart', requests, []);
+
+  const name = { darwin: 'macos', win32: 'windows' }[system] ?? 'linux';
+  counterWorks = false;
+  expect('the user agrees to be counted', await play('count', 'counted'), 0);
+  expect('one report after consent', requests, [`/count/new/${name}`]);
+  counterWorks = true;
+  expect('the app starts again', await play('decided', 'counted'), 0);
+  expect('a failed report is sent again', requests, [`/count/new/${name}`]);
+  expect('the app starts again', await play('decided', 'counted'), 0);
+  expect('no second report in the same month', requests, []);
+  const file = join(FOLDER, 'counted/statistics.json');
+  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  stored.reported.month = '2020-01';
+  writeFileSync(file, JSON.stringify(stored));
+  expect('the app starts in another month', await play('decided', 'counted'), 0);
+  expect('it reports itself as active', requests, [`/count/active/${name}`]);
+
   if (newPackage) {
     expect('version before the update', installedVersion(), OLD);
     await play('install', 'accepted');

@@ -1,5 +1,5 @@
-// Proves that only the version from the website contains the support notice, its link and the
-// updates, which are the only part of the app that uses the network.
+// Proves that only the version from the website contains the support notice, its link, the updates
+// and the statistics. The last two are the only parts of the app that use the network.
 //
 // Usage: node scripts/check-variant.mjs <variant> [program]
 //
@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ROOT, tauriBuild } from './project.mjs';
 
-/** Commands, links, stored files and texts of the notice and the updates. */
+/** Commands, links, stored files and texts of these parts. */
 const TRACES = [
   'count_file',
   'silence_support',
@@ -26,6 +26,13 @@ const TRACES = [
   'tauri-plugin-updater',
   'look for a new version',
   'nach einer neuen Version',
+  'statistics_choice',
+  'allow_statistics',
+  'report_use',
+  'statistics.json',
+  'hizz.mike-sommer.de/count/',
+  'be counted anonymously',
+  'anonym mitgezählt',
 ];
 
 export function checkVariant(variant, program) {
@@ -41,7 +48,7 @@ export function checkVariant(variant, program) {
   if (found.join() !== expected.join()) {
     throw new Error(`variant ${variant} contains: ${found.join(', ') || 'nothing'}`);
   }
-  console.log(`ok      variant ${variant}: ${found.length} of ${TRACES.length} traces of support notice and updates`);
+  console.log(`ok      variant ${variant}: ${found.length} of ${TRACES.length} traces of support notice, updates and statistics`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

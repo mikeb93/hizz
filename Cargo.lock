@@ -53,6 +53,8 @@ version = "1.0.0"
 dependencies = [
  "arboard",
  "engine",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sys-locale",

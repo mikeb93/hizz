@@ -85,11 +85,19 @@
   let updateParts = $state.raw<typeof import('./lib/updates') | null>(null);
   let updates = $state.raw<InstanceType<(typeof import('./lib/updates'))['Updates']> | null>(null);
 
-  async function startUpdates() {
+  /** Counts installations, with the same restriction. */
+  let statisticsParts = $state.raw<typeof import('./lib/statistics') | null>(null);
+  let statistics = $state.raw<InstanceType<
+    (typeof import('./lib/statistics'))['Statistics']
+  > | null>(null);
+
+  async function startOnlineParts() {
     if (__APP_VARIANT__ !== 'direct') return;
     updateParts = await import('./lib/updates');
     updates = new updateParts.Updates();
-    await updates.start();
+    statisticsParts = await import('./lib/statistics');
+    statistics = new statisticsParts.Statistics();
+    await Promise.all([updates.start(), statistics.start()]);
     if (import.meta.env.MODE === 'update-test') {
       const { testUpdates } = await import('./lib/update-test');
       await testUpdates();
@@ -391,7 +399,7 @@
       }
       started = true;
       await connect(handle);
-      await startUpdates();
+      await startOnlineParts();
     })();
     return () => dark.removeEventListener('change', update);
   });
@@ -542,6 +550,9 @@
               {#if updateParts && updates}
                 <updateParts.UpdateOptions {language} {updates} />
               {/if}
+              {#if statisticsParts && statistics}
+                <statisticsParts.StatisticsOptions {language} {statistics} />
+              {/if}
             </DisplayPanel>
           {/if}
         </aside>
@@ -550,6 +561,10 @@
 
     {#if updateParts && updates}
       <updateParts.UpdateNotice {language} {updates} />
+      <!-- One question at a time. -->
+      {#if statisticsParts && statistics && updates.automatic !== null && updates.step === null}
+        <statisticsParts.StatisticsNotice {language} {statistics} />
+      {/if}
     {/if}
     {#if SupportNotice}
       <SupportNotice {language} file={finished && file ? file.file : null} />

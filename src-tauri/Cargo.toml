@@ -15,6 +15,9 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 engine = { path = "../crates/engine" }
+# The same as in the updater, so that they do not add anything to the app
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "system-proxy"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring"], optional = true }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.151"
@@ -24,7 +27,7 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-updater = { version = "2.14.1", optional = true }
 
 [features]
-# Looks for new versions. Only for the version from the website, see build.rs.
-updates = ["dep:tauri-plugin-updater"]
+# Looks for new versions and counts installations. Only for the version from the website, see build.rs.
+updates = ["dep:reqwest", "dep:rustls", "dep:tauri-plugin-updater"]
 # Lets the UI test or measure itself and report the result, see .github/workflows/ci.yml
 self-test = []

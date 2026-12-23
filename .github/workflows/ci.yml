@@ -55,12 +55,12 @@ jobs:
         run: |
           cargo clippy -p app --all-targets --features updates --locked -- -D warnings
           cargo test -p app --features updates --locked
-      - name: Only the version from the website contains the support notice and updates
+      - name: Only the version from the website contains the support notice, updates and statistics
         run: |
           for variant in direct mas msstore; do
             node scripts/check-variant.mjs $variant
           done
-      - name: No request without consent, new versions are announced
+      - name: No request without consent, new versions are announced, installations are counted once
         run: timeout 600 xvfb-run -a npm run test:updates
       - run: npm run build:e2e
       - name: Open, zoom and export in the real app
