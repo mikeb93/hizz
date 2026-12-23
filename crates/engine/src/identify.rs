@@ -19,6 +19,12 @@ pub(crate) fn explain(source: &mut (impl Read + Seek)) -> DecodeError {
             None => DecodeError::Damaged,
         };
     }
+    if head.starts_with(b"\x1a\x45\xdf\xa3") {
+        return match matroska_codec(source) {
+            Some(name) => DecodeError::Unsupported(Some(name)),
+            None => DecodeError::Damaged,
+        };
+    }
     if is_raw_aac(source, &head) {
         return DecodeError::Unsupported(Some("AAC".to_owned()));
     }
@@ -47,6 +53,38 @@ fn is_raw_aac(source: &mut (impl Read + Seek), head: &[u8]) -> bool {
         && sync[1] & 0xf6 == 0xf0
 }
 
+/// Name of the first audio codec in a Matroska or WebM file, unless it is a supported one.
+fn matroska_codec(source: &mut (impl Read + Seek)) -> Option<String> {
+    /// The list of tracks is close to the start.
+    const SEARCHED_BYTES: u64 = 1 << 20;
+    let mut head = Vec::new();
+    source.rewind().ok()?;
+    source.take(SEARCHED_BYTES).read_to_end(&mut head).ok()?;
+    // An element with the ID 0x86, its length in one byte and a text such as "A_AC3".
+    let id = head.windows(4).enumerate().find_map(|(index, bytes)| {
+        let [0x86, length @ 0x83..=0xa0, b'A', b'_'] = bytes else {
+            return None;
+        };
+        let text = head.get(index + 2..)?.get(..usize::from(length & 0x7f))?;
+        std::str::from_utf8(text).ok()
+    })?;
+    let id = id.trim_end_matches('\0').strip_prefix("A_")?;
+    let name = match id.split('/').next()? {
+        "MPEG" if id != "MPEG/L1" => return None,
+        "FLAC" | "ALAC" | "VORBIS" | "OPUS" | "PCM" => return None,
+        "AAC" => "AAC",
+        "AC3" => "AC-3",
+        "EAC3" => "E-AC-3",
+        "DTS" => "DTS",
+        "TRUEHD" => "Dolby TrueHD",
+        "MPC" => "Musepack",
+        "TTA1" => "TTA",
+        "WAVPACK4" => "WavPack",
+        _ => id,
+    };
+    Some(name.to_owned())
+}
+
 /// Name of the format and whether this application supports it in general.
 fn signature(head: &[u8]) -> Option<(&'static str, bool)> {
     const SIGNATURES: &[(usize, &[u8], &str, bool)] = &[
@@ -73,7 +111,6 @@ fn signature(head: &[u8]) -> Option<(&'static str, bool)> {
             "Windows Media",
             false,
         ),
-        (0, b"\x1a\x45\xdf\xa3", "Matroska/WebM", false),
         (0, b"\x7f\xfe\x80\x01", "DTS", false),
         (0, b"\x0b\x77", "AC-3", false),
         (8, b"AVI ", "AVI", false),
@@ -140,6 +177,21 @@ mod tests {
         assert_eq!(explain_bytes(b"wvpk\0\0\0\0"), unsupported("WavPack"));
         assert_eq!(explain_bytes(b"hello"), DecodeError::Unsupported(None));
         assert_eq!(explain_bytes(b""), DecodeError::Unsupported(None));
+    }
+
+    #[test]
+    fn codecs_in_matroska_are_named() {
+        let matroska = |codec: &str| {
+            let length = 0x80 | codec.len() as u8;
+            let id = [&[0x86, length], codec.as_bytes()].concat();
+            explain_bytes(&[b"\x1a\x45\xdf\xa3..".as_slice(), &id].concat())
+        };
+        let unsupported = |name: &str| DecodeError::Unsupported(Some(name.to_owned()));
+        assert_eq!(matroska("A_AAC/MPEG4/LC"), unsupported("AAC"));
+        assert_eq!(matroska("A_DTS/LOSSLESS"), unsupported("DTS"));
+        assert_eq!(matroska("A_MS/ACM"), unsupported("MS/ACM"));
+        assert_eq!(matroska("A_OPUS"), DecodeError::Damaged);
+        assert_eq!(matroska("V_VP9"), DecodeError::Damaged);
     }
 
     #[test]

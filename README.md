@@ -11,9 +11,9 @@ A small desktop app for macOS, Windows and Linux.
 
 [![Website](https://img.shields.io/badge/website-hizz.mike--sommer.de-f8d13a?style=flat-square)](https://hizz.mike-sommer.de)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-5fdccb?style=flat-square)
-![Status](https://img.shields.io/badge/status-release%20coming%20soon-f0883e?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/mikeb93/hizz?style=flat-square&color=f0883e)](https://github.com/mikeb93/hizz/releases/latest)
 
-[Website](https://hizz.mike-sommer.de) · [Features](#features) · [Formats](#formats) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
+[Website](https://hizz.mike-sommer.de) · [Download](#get-hizz) · [Features](#features) · [Formats](#formats) · [Shortcuts](#shortcuts) · [Build it yourself](#build-it-yourself)
 
 <br>
 
@@ -89,27 +89,28 @@ Hizz shows and measures. The verdict is up to you: a sharp edge at 16 kHz is a s
 | Kind | Formats |
 | --- | --- |
 | **Lossless** | WAV, AIFF, FLAC, ALAC (M4A) |
-| **Lossy** | MP3, Vorbis, Opus |
+| **Lossy** | MP2 (from version 1.1), MP3, Vorbis, Opus |
+| **Containers** | Matroska audio (MKA, from version 1.1) with any of these formats |
 
 Hizz looks at the content, not just at the file extension. AAC and copy-protected files are not supported, and the app tells you so. An AAC file, which most M4A files are, can be converted to WAV first. Its spectrogram stays the same.
 
 ## Get Hizz
 
-**There is no public release yet.** Hizz is being finished right now, and [hizz.mike-sommer.de](https://hizz.mike-sommer.de) is where it will appear. This is the plan:
+Download the package for your system from the [latest release](https://github.com/mikeb93/hizz/releases/latest). It is free. A version for the Mac App Store is planned.
 
 | System | Requires | Package |
 | --- | --- | --- |
-| **macOS** | macOS 12 or later, Intel or Apple Silicon | DMG, Mac App Store |
+| **macOS** | macOS 12 or later, Intel or Apple Silicon | DMG |
 | **Windows** | Windows 10 (22H2) or later, x64 | Installer |
 | **Linux** | Ubuntu 22.04, Debian 12 or comparable, x64 | DEB |
 
-The version from the website will be free. If you like it, you will be able to support it there. Entirely voluntary, nothing is locked.
+The installer for Windows is not signed, so Windows shows a warning at the first start: choose "More info", then "Run anyway". `SHA256SUMS` in the release contains the checksums of all downloads.
 
 ## Your files stay yours
 
 Hizz analyses everything on your computer. Your audio is never uploaded, and there is no account, no tracking and no telemetry.
 
-The version from the website can look for updates once a day, but it asks you first. Say no, and it only looks when you click "Check for updates". The request contains nothing about you or your files, and every update has to carry a valid signature before it is installed. The version for the Mac App Store leaves updates to the store.
+The downloaded version can look for updates once a day, but it asks you first. Say no, and it only looks when you click "Check for updates". The request contains nothing about you or your files, and every update has to carry a valid signature before it is installed. The version for the Mac App Store leaves updates to the store.
 
 ## Shortcuts
 
@@ -138,6 +139,7 @@ crates/engine/   decoding, FFT, cache, colours
 src-tauri/       window, menus, dialogs, settings
 ui/              axes, controls, export
 testdata/        script that creates synthetic test files
+website/         pages of hizz.mike-sommer.de
 ```
 
 Is it fast? On a Mac with Apple Silicon, five minutes of stereo FLAC take about 0.3 seconds and three hours about 9 seconds, with the whole app staying below 270 MB of memory.

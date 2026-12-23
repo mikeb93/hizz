@@ -141,7 +141,7 @@ for (const hz of RATES) {
       ]);
     }
 
-    // Lossy formats have no bit depth. MP3 ends at 48 kHz, Opus always decodes to 48 kHz.
+    // Lossy formats have no bit depth. MP2 and MP3 end at 48 kHz, Opus always decodes to 48 kHz.
     const source = `format-${hz}-24-${layout}.wav`;
     const base = `format-${hz}-${layout}`;
     if (hasLibvorbis) {
@@ -149,7 +149,11 @@ for (const hz of RATES) {
     } else {
       console.warn(`Skipped ${base}-vorbis.ogg: this ffmpeg build has no libvorbis`);
     }
-    if (hz <= 48000) encode(source, `${base}.mp3`, ['-c:a', 'libmp3lame', '-b:a', '192k']);
+    if (hz <= 48000) {
+      // With fewer bits, the encoder of ffmpeg changes the level even more, by several tenths of a decibel.
+      encode(source, `${base}.mp2`, ['-c:a', 'mp2', '-b:a', layout === 'mono' ? '192k' : '384k']);
+      encode(source, `${base}.mp3`, ['-c:a', 'libmp3lame', '-b:a', '192k']);
+    }
     if (hz === 48000) encode(source, `${base}.opus`, ['-c:a', 'libopus', '-b:a', '128k']);
   }
 }
@@ -159,6 +163,7 @@ for (const hz of RATES) {
 const sweep = 'signal-sweep.wav';
 encode(sweep, 'sweep.aiff', ['-c:a', 'pcm_s24be']);
 encode(sweep, 'sweep.flac', ['-c:a', 'flac']);
+encode(sweep, 'sweep.mp2', ['-c:a', 'mp2', '-b:a', '192k']);
 encode(sweep, 'sweep.mp3', ['-c:a', 'libmp3lame', '-b:a', '192k']);
 encode(sweep, 'sweep.opus', ['-c:a', 'libopus', '-b:a', '128k']);
 encode(sweep, 'sweep-alac.m4a', ['-c:a', 'alac']);
@@ -178,6 +183,24 @@ for (const part of [1, 2]) {
 // Several recordings in one file, as some web radio recorders write them.
 save('start-joined.opus', Buffer.concat([1, 2].map((part) => readFileSync(join(OUT, `start-${part}.opus`)))));
 
+// Matroska can contain every codec. Copying keeps the packets the same as in the other files.
+const matroska = {
+  pcm: 'format-48000-24-stereo.wav',
+  flac: 'format-48000-24-stereo.flac',
+  alac: 'format-48000-24-stereo-alac.m4a',
+  mp2: 'format-48000-stereo.mp2',
+  mp3: 'format-48000-stereo.mp3',
+  opus: 'format-48000-stereo.opus',
+};
+if (hasLibvorbis) matroska.vorbis = 'format-48000-stereo-vorbis.ogg';
+for (const [codec, source] of Object.entries(matroska)) encode(source, `format-${codec}.mka`, ['-c', 'copy']);
+// Matroska has one point to jump to per cluster. Usually they are 5 seconds apart.
+const clusters = ['-c', 'copy', '-cluster_time_limit', '500'];
+for (const ending of ['flac', 'mp2', 'mp3', 'opus']) encode(`sweep.${ending}`, `sweep-${ending}.mka`, clusters);
+encode('sweep-vorbis.ogg', 'sweep-vorbis.mka', clusters);
+if (hasLibvorbis) encode('start-vorbis.ogg', 'start-vorbis.mka', ['-c', 'copy']);
+encode('start-1.opus', 'start-opus.mka', ['-c', 'copy']);
+
 // Damaged and unsupported files. They must never crash the application.
 const intact = wav([sine(LEFT_HZ, 0.5, SECONDS, rate)], rate, 16);
 const corrupted = Buffer.from(intact);
@@ -193,6 +216,9 @@ encode('format-48000-16-stereo.wav', 'unsupported-ac3.mp4', ['-c:a', 'ac3']);
 encode('format-48000-16-stereo.wav', 'unsupported-surround.opus', ['-ac', '6', '-c:a', 'libopus']);
 for (const ending of ['m4a', 'aac']) {
   encode('format-48000-16-stereo.wav', `unsupported-aac.${ending}`, ['-c:a', 'aac']);
+}
+for (const codec of ['aac', 'ac3']) {
+  encode('format-48000-16-stereo.wav', `unsupported-${codec}.mka`, ['-c:a', codec]);
 }
 // A video without sound.
 encode('signal-silence.wav', 'no-audio.mp4', [

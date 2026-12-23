@@ -1,5 +1,7 @@
 name: CI
 
+# Tests of the app. The website has its own check in website.yml.
+#
 # Pull requests are tested on all three systems. After a merge, only Linux runs again, which
 # also renews the cache that new branches start with. Two labels add slow jobs, so set them when
 # the pull request is created or before the next push:
@@ -8,9 +10,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", LICENSE, ".github/images/**"]
+    paths-ignore: ["**.md", LICENSE, ".github/images/**", "website/**", "scripts/website*", ".github/workflows/website*.yml"]
   pull_request:
-    paths-ignore: ["**.md", LICENSE, ".github/images/**"]
+    paths-ignore: ["**.md", LICENSE, ".github/images/**", "website/**", "scripts/website*", ".github/workflows/website*.yml"]
 
 permissions:
   contents: read
