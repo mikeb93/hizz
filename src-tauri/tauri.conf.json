@@ -34,7 +34,7 @@
     "category": "Music",
     "homepage": "https://hizz.mike-sommer.de/",
     "shortDescription": "Shows audio files as spectrograms",
-    "longDescription": "Shows audio files as spectrograms. Reads WAV, AIFF, FLAC, ALAC, MP3, Vorbis and Opus, measures time, frequency and level, and saves images.",
+    "longDescription": "Shows audio files as spectrograms. Reads WAV, AIFF, FLAC, ALAC, MP2, MP3, Vorbis, Opus and MKA, measures time, frequency and level, and saves images.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

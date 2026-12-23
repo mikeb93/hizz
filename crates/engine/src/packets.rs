@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use rayon::prelude::*;
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_VORBIS};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatReader;
@@ -18,6 +18,8 @@ use crate::workers;
 const MAX_BATCH_PACKETS: usize = 1024;
 const MAX_BATCH_SAMPLES: u64 = 1 << 21;
 const MAX_BATCH_BYTES: usize = 8 << 20;
+/// Assumed for packets without a length, which Matroska allows.
+const USUAL_PACKET_FRAMES: u64 = 4096;
 /// Packets that a decoder gets before its output counts, if it depends on earlier packets.
 const WARM_UP_PACKETS: usize = 16;
 /// The last packets of the warm-up have to match the output of the decoder before.
@@ -30,7 +32,8 @@ pub type Planes = Vec<Vec<f32>>;
 pub struct Block {
     /// Size of the packet in bytes.
     pub bytes: usize,
-    /// Time stamp of its end and its length in ticks.
+    /// Time stamps of its start and end and its length in ticks.
+    pub start: i64,
     pub end: i64,
     pub duration: u64,
     /// `None` if the packet is damaged.
@@ -73,7 +76,9 @@ impl PacketDecoder {
         let warm_up = match decoder.codec_info().short_name {
             "flac" | "alac" => Some(0),
             name if name.starts_with("pcm_") => Some(0),
-            _ if matches!(params.codec, CODEC_ID_MP3 | CODEC_ID_VORBIS) => Some(WARM_UP_PACKETS),
+            _ if matches!(params.codec, CODEC_ID_MP2 | CODEC_ID_MP3 | CODEC_ID_VORBIS) => {
+                Some(WARM_UP_PACKETS)
+            }
             // Opus never forgets earlier packets completely.
             _ => None,
         };
@@ -206,6 +211,7 @@ impl PacketDecoder {
         self.ready
             .extend(packets.iter().zip(planes).map(|(packet, planes)| Block {
                 bytes: packet.data.len(),
+                start: packet.pts.get(),
                 end: packet.pts.get().saturating_add_unsigned(packet.dur.get()),
                 duration: packet.dur.get(),
                 planes,
@@ -220,7 +226,11 @@ fn read_batch(format: &mut dyn FormatReader, track_id: u32, channels: u64, limit
     while batch.packets.len() < limit && samples < MAX_BATCH_SAMPLES && bytes < MAX_BATCH_BYTES {
         match guarded(|| Ok(format.next_packet())) {
             Ok(Ok(Some(packet))) if packet.track_id == track_id => {
-                samples = samples.saturating_add(packet.dur.get().saturating_mul(channels));
+                let frames = match packet.dur.get() {
+                    0 => USUAL_PACKET_FRAMES,
+                    frames => frames,
+                };
+                samples = samples.saturating_add(frames.saturating_mul(channels));
                 bytes += packet.data.len();
                 batch.packets.push(packet);
             }
@@ -260,7 +270,7 @@ mod tests {
     #[test]
     fn several_cores_decode_the_same_as_one() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/generated");
-        for name in ["sweep.flac", "sweep.mp3", "sweep-vorbis.ogg"] {
+        for name in ["sweep.flac", "sweep.mp2", "sweep.mp3", "sweep-vorbis.ogg"] {
             // The integration tests report missing files.
             let Ok(bytes) = std::fs::read(folder.join(name)) else {
                 continue;

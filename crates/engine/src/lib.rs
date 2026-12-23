@@ -7,6 +7,7 @@ pub mod colormap;
 pub mod decode;
 mod identify;
 pub mod level;
+mod matroska;
 mod mp4;
 mod packets;
 pub mod render;

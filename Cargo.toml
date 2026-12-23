@@ -32,5 +32,6 @@ symphonia-codec-pcm.opt-level = 3
 symphonia-codec-vorbis.opt-level = 3
 symphonia-core.opt-level = 3
 symphonia-format-isomp4.opt-level = 3
+symphonia-format-mkv.opt-level = 3
 symphonia-format-ogg.opt-level = 3
 symphonia-format-riff.opt-level = 3

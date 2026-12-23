@@ -2,6 +2,10 @@
 
 What is new in each version of Hizz, written for the people who use it.
 
+## 1.1.0
+
+- Reads MP2, and Matroska audio (MKA) with any of the supported formats
+
 ## 1.0.0
 
 The first version. Drop in an audio file and see its spectrogram.

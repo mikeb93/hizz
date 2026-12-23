@@ -89,7 +89,8 @@ Hizz shows and measures. The verdict is up to you: a sharp edge at 16 kHz is a s
 | Kind | Formats |
 | --- | --- |
 | **Lossless** | WAV, AIFF, FLAC, ALAC (M4A) |
-| **Lossy** | MP3, Vorbis, Opus |
+| **Lossy** | MP2 (from version 1.1), MP3, Vorbis, Opus |
+| **Containers** | Matroska audio (MKA, from version 1.1) with any of these formats |
 
 Hizz looks at the content, not just at the file extension. AAC and copy-protected files are not supported, and the app tells you so. An AAC file, which most M4A files are, can be converted to WAV first. Its spectrogram stays the same.
 

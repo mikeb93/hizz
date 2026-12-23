@@ -13,10 +13,12 @@
   !insertmacro ${ACTION} "aifc"
   !insertmacro ${ACTION} "flac"
   !insertmacro ${ACTION} "m4a"
+  !insertmacro ${ACTION} "mp2"
   !insertmacro ${ACTION} "mp3"
   !insertmacro ${ACTION} "ogg"
   !insertmacro ${ACTION} "oga"
   !insertmacro ${ACTION} "opus"
+  !insertmacro ${ACTION} "mka"
 !macroend
 
 !macro OFFER_TYPE EXTENSION

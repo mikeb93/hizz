@@ -2,17 +2,24 @@
   "bundle": {
     "fileAssociations": [
       {
-        "ext": ["wav", "wave", "aif", "aiff", "aifc", "flac", "m4a", "mp3", "ogg", "oga", "opus"],
+        "ext": ["wav", "wave", "aif", "aiff", "aifc", "flac", "m4a", "mp2", "mp3", "ogg", "oga", "opus"],
         "contentTypes": [
           "com.microsoft.waveform-audio",
           "public.aiff-audio",
           "public.aifc-audio",
           "org.xiph.flac",
           "com.apple.m4a-audio",
+          "public.mp2",
           "public.mp3",
           "org.xiph.ogg-audio"
         ],
         "name": "Audio",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mka"],
+        "name": "Matroska Audio",
         "role": "Viewer",
         "rank": "Alternate"
       }
